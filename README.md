@@ -97,7 +97,7 @@ again whenever the page is hidden, rather than on the way out.
 ```
 dotnet restore Platforms/DesktopGL
 dotnet restore Platforms/WindowsDX
-dotnet restore Platforms/BlazorGL.KNI
+dotnet restore Platforms/WebGL2
 ```
 
 ## Run
@@ -107,13 +107,19 @@ dotnet run --project Platforms/DesktopGL
 dotnet run --project Platforms/WindowsDX
 ```
 
-The browser build has to be tested against published output rather than `dotnet run`. The
-font is linked in as a static web asset, which only lands in `wwwroot` on publish, so
-`dotnet run` serves a 404 for it and the game dies while loading. Publish it and serve the
-directory:
+The browser build runs on MonoGame's WebGL2 platform. It needs the .NET 10 SDK and the
+WebAssembly build tools:
 
 ```
-dotnet publish Platforms/BlazorGL.KNI -c Release --output artifacts/web
+dotnet workload install wasm-tools
+```
+
+It has to be tested against published output rather than `dotnet run`. The font is linked
+in as a static web asset, which only lands in `wwwroot` on publish, so `dotnet run` serves
+it empty and the game dies while loading. Publish it and serve `artifacts/web/wwwroot`:
+
+```
+dotnet publish Platforms/WebGL2 -c Release --output artifacts/web
 ```
 
 ## Debug
@@ -135,7 +141,7 @@ The browser build goes up to itch.io's `html5` channel, which serves the content
 `artifacts/web/wwwroot`:
 
 ```
-dotnet publish Platforms/BlazorGL.KNI -c Release --output artifacts/web
+dotnet publish Platforms/WebGL2 -c Release --output artifacts/web
 ```
 
 macOS goes through a script, since the build has to end up inside a `.app` bundle:

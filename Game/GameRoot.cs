@@ -1,6 +1,6 @@
 ﻿// Wintab on Windows, XInput2 on Linux, pointer events in the browser. Three sources, one set
 // of (x, y, pressure) packets, so everything downstream of the enumerator is shared.
-#if SDLWINDOWS || SDLLINUX || BLAZORGL
+#if SDLWINDOWS || SDLLINUX || BROWSER
 #define TABLET
 #endif
 
@@ -50,18 +50,12 @@ namespace GameProject {
         /// </remarks>
         public static float UiScale = 1f;
 
-        /// <summary>Back buffer the browser host wants, in device pixels. Null everywhere else.</summary>
-        /// KNI resizes the canvas back to the CSS size whenever the window changes, so the back
-        /// buffer has to be put back alongside it or the two disagree and the game draws into a
-        /// corner of its own canvas.
-        public static Point? BackBuffer;
-
         /// <summary>Where the pointer is on screen. A pen press stops `Pointer.Position`
         /// from moving, the tip and a barrel button alike, so the pen answers for itself
         /// while it owns the cursor.</summary>
         private Vector2 PointerScreen {
             get {
-                #if BLAZORGL
+                #if BROWSER
                 if (_tabletIsValid && Pen!.OwnsCursor) return _penScreen;
                 #endif
                 return Pointer.Position;
@@ -76,7 +70,11 @@ namespace GameProject {
         public static Matrix UiMatrix => Matrix.CreateScale(UiScale, UiScale, 1f);
 
         protected override void Initialize() {
+            // The page sizes the canvas in the browser, in device pixels. A resizable window
+            // would have SDL size it again on every browser resize, in CSS pixels.
+            #if !BROWSER
             Window.AllowUserResizing = true;
+            #endif
 
             IsFixedTimeStep = _settings.IsFixedTimeStep;
             _graphics.SynchronizeWithVerticalRetrace = _settings.IsVSync;
@@ -113,7 +111,7 @@ namespace GameProject {
 
             // The canvas fills the frame it is served in and the page owns its size, so there
             // is no window here to place, size, or take fullscreen.
-            #if !BLAZORGL
+            #if !BROWSER
             RestoreWindow();
             if (_settings.IsFullscreen) {
                 ApplyFullscreenChange(false);
@@ -133,6 +131,9 @@ namespace GameProject {
 
             // TODO: use this.Content to load your game content here
             InputHelper.Setup(this);
+            #if BROWSER
+            InputHelper.Setup(new BrowserInput(this));
+            #endif
 
             using (Stream ttf = TitleContainer.OpenStream($"{Content.RootDirectory}/source-code-pro-medium.ttf")) {
                 _font = new ShapeFont(ttf);
@@ -166,7 +167,7 @@ namespace GameProject {
             SaveDrawing();
             // SavePalette(); // Not required unless we code a palette creation UI.
 
-            #if !BLAZORGL
+            #if !BROWSER
             if (!_settings.IsFullscreen) {
                 SaveWindow();
             }
@@ -177,13 +178,18 @@ namespace GameProject {
             base.UnloadContent();
         }
 
-        #if BLAZORGL
+        #if BROWSER
         /// <summary>Writes the drawing and the settings out.</summary>
         /// <remarks>
         /// A browser tab closing runs no shutdown the game can hook, so `UnloadContent` never
         /// arrives and the page calls this instead, on a timer and on its way out.
+        ///
+        /// The page can ask before `LoadContent` has run, when a tab is hidden while it loads.
+        /// Saving then would write an empty canvas over the stored drawing, so it waits for one
+        /// to exist.
         /// </remarks>
         public void SaveNow() {
+            if (_lines is null) return;
             SaveDrawing();
             Store.Save(Store.SettingsFile, _settings, SettingsContext.Default.Settings);
         }
@@ -196,7 +202,10 @@ namespace GameProject {
             #if SDLLINUX
             // Pumps hotplug events so a tablet plugged in after startup starts working.
             _tabletIsValid = _xiTablet is not null && _xiTablet.IsValid;
-            #elif BLAZORGL
+            #elif BROWSER
+            // A rotation or a browser zoom moves it, so it's read every frame.
+            UiScale = Math.Clamp((float)BrowserHost.UiScale(), 1f, 8f);
+
             // A player can pick a pen up at any point, and nothing announces it, so this asks
             // every frame rather than once at startup.
             _tabletIsValid = Pen is not null && Pen.IsValid;
@@ -211,7 +220,7 @@ namespace GameProject {
             // Settled here rather than in the branch below, since the press is an edge and the
             // frames that miss the branch still have to see it go by.
             _thicknessHeld = _thickness.Held();
-            #if BLAZORGL
+            #if BROWSER
             _thicknessHeld = _thicknessHeld || (_thicknessMods.Held() && _penContact);
             #endif
             bool thicknessPressed = _thicknessHeld && !_thicknessHeldLast;
@@ -220,16 +229,9 @@ namespace GameProject {
             InputHelper.UpdateSetup(gameTime);
             TweenHelper.UpdateSetup(gameTime);
 
-            if (BackBuffer is Point target && target.X > 0 && target.Y > 0 &&
-                (_graphics.PreferredBackBufferWidth != target.X || _graphics.PreferredBackBufferHeight != target.Y)) {
-                _graphics.PreferredBackBufferWidth = target.X;
-                _graphics.PreferredBackBufferHeight = target.Y;
-                _graphics.ApplyChanges();
-            }
-
             // Nothing to quit to in a browser tab, and Escape is the key that leaves the
             // fullscreen the player is most likely drawing in.
-            #if !BLAZORGL
+            #if !BROWSER
             if (_quit.Pressed())
                 Exit();
             #endif
@@ -243,7 +245,7 @@ namespace GameProject {
             if (_resetFPS.Pressed()) _fps.DroppedFrames = 0;
             _fps.Update(gameTime);
 
-            #if !BLAZORGL
+            #if !BROWSER
             if (_toggleFullscreen.Pressed()) {
                 ToggleFullscreen();
             }
@@ -542,19 +544,19 @@ namespace GameProject {
 
             _sb.Begin(UiMatrix);
             var camExp = ScaleToExp(_camera.Scale);
-            if (_zoomSidebarTween.Value > 0f) {
+            if (_zoomSidebar.Value > 0f) {
                 var length = _minExp - _maxExp;
                 var percent = (float)((camExp - _maxExp) / length);
-                _sb.DrawLine(new Vector2(0, view.Y), new Vector2(0, view.Y * percent), 10f, TWColor.White.SetAlpha(_zoomSidebarTween.Value), TWColor.Black.SetAlpha(_zoomSidebarTween.Value), 2f);
+                _sb.DrawLine(new Vector2(0, view.Y), new Vector2(0, view.Y * percent), 10f, TWColor.White.SetAlpha(_zoomSidebar.Value), TWColor.Black.SetAlpha(_zoomSidebar.Value), 2f);
             }
             _sb.End();
 
-            if (_zoomSidebarTween.Value > 0f) {
+            if (_zoomSidebar.Value > 0f) {
                 // Absolute zoom relative to the original top frame, as a power of ten.
                 double absLog10 = (_anchor.Level * Frame.LnK - camExp) / Math.Log(10.0);
                 Vector2 pad = TouchUiPad(view);
                 _sb.Begin(UiMatrix);
-                _sb.DrawString(_font, $"x10^{absLog10:0.0}", new Vector2(16 + pad.X, view.Y - 28 - pad.Y), 20f, TWColor.White.SetAlpha(_zoomSidebarTween.Value));
+                _sb.DrawString(_font, $"x10^{absLog10:0.0}", new Vector2(16 + pad.X, view.Y - 28 - pad.Y), 20f, TWColor.White.SetAlpha(_zoomSidebar.Value));
                 _sb.End();
             }
 
@@ -740,14 +742,14 @@ namespace GameProject {
             }
 
             if (_rotateLeft.Pressed()) {
-                SetRotationTween(_rotation.B + MathHelper.PiOver4);
+                SetRotationTween((float)_rotation.B + MathHelper.PiOver4);
             }
             if (_rotateRight.Pressed()) {
-                SetRotationTween(_rotation.B - MathHelper.PiOver4);
+                SetRotationTween((float)_rotation.B - MathHelper.PiOver4);
             }
 
             _camera.Scale = ExpToScale(_exp.Value);
-            _camera.Rotation = _rotation.Value;
+            _camera.Rotation = (float)_rotation.Value;
             // Sync XY before reading the mouse, otherwise the cursor projects through
             // last frame's camera position and trails during XY tweens (LoadCam).
             _camera.XY = _xy.Value;
@@ -830,7 +832,7 @@ namespace GameProject {
         }
 
         private bool WrapMouse() {
-            #if BLAZORGL
+            #if BROWSER
             // A page can't move the cursor without taking a pointer lock, so there is nothing
             // to wrap here. Saying otherwise would re-pin the drag anchor every frame and the
             // camera would stop following the mouse.
@@ -1547,7 +1549,7 @@ namespace GameProject {
                     Node = _anchor,
                     XY = _xy.B,
                     Exp = _exp.B,
-                    Rotation = _rotation.B
+                    Rotation = (float)_rotation.B
                 };
 
                 if (TryTransformCam(cam, out Vector2D xy, out double exp)) {
@@ -1790,19 +1792,20 @@ namespace GameProject {
             _rotation.Duration = duration;
         }
         private void ShowZoomSidebar() {
-            if (TweenHelper.TotalMS >= _zoomSidebarTween.StartTime + _zoomSidebarTween.Duration) {
-                _zoomSidebarStart.StartTime = TweenHelper.TotalMS;
-                _zoomSidebarStart.A = 0f;
-                _zoomSidebarStart.B = 0.2f;
-            } else if (TweenHelper.TotalMS < _zoomSidebarStart.StartTime + _zoomSidebarStart.Duration) {
-
-            } else if (TweenHelper.TotalMS < _zoomSidebarTween.StartTime + _zoomSidebarTween.Duration) {
-                _zoomSidebarStart.A = _zoomSidebarTween.Value;
-                _zoomSidebarStart.StartTime = TweenHelper.TotalMS;
-            } else {
-                _zoomSidebarStart.StartTime = TweenHelper.TotalMS - _zoomSidebarStart.Duration;
+            if (_zoomSidebar.IsDone) {
+                _zoomSidebar.Tween = _zoomSidebarFromHidden;
+                _zoomSidebar.Restart();
+            } else if (_zoomSidebar.Elapsed >= ZoomSidebarFadeMs) {
+                // Already up, so it fades in from where it is and the hold starts over. Fading in
+                // is left alone, which keeps this to one new tween a second while a zoom goes on.
+                _zoomSidebar.Tween = ZoomSidebarTween(_zoomSidebar.Value);
+                _zoomSidebar.Restart();
             }
         }
+        static ITween<float> ZoomSidebarTween(float from) =>
+            new FloatTween(from, 0.2f, ZoomSidebarFadeMs, Easing.QuintOut)
+                .Wait(1000)
+                .To(0f, ZoomSidebarFadeMs, Easing.QuintOut);
 
         private void CreateLine(Vector2D a, Vector2D b, double radius) {
             if (_tempMode) {
@@ -2476,7 +2479,7 @@ namespace GameProject {
         }
 
 
-        #if !BLAZORGL
+        #if !BROWSER
         private void ToggleFullscreen() {
             bool oldIsFullscreen = _settings.IsFullscreen;
 
@@ -2669,7 +2672,7 @@ namespace GameProject {
                 ),
                 new MouseCondition(MouseButton.LeftButton)
             );
-        #if BLAZORGL
+        #if BROWSER
         ICondition _thicknessMods =
             new AllCondition(
                 new AnyCondition(
@@ -2952,13 +2955,13 @@ namespace GameProject {
         float _pathRadius;
         int _pathCount = 0;
 
-        static readonly FloatTween _zoomSidebarStart = new(0f, 0.2f, 1000, Easing.QuintOut);
-        static readonly ITween<float> _zoomSidebarWait = _zoomSidebarStart.Wait(1000);
-        readonly ITween<float> _zoomSidebarTween = _zoomSidebarWait.To(0f, 1000, Easing.QuintOut);
+        const double ZoomSidebarFadeMs = 1000;
+        static readonly ITween<float> _zoomSidebarFromHidden = ZoomSidebarTween(0f);
+        readonly TweenPlayer<float> _zoomSidebar = _zoomSidebarFromHidden.Play();
 
         readonly Vector2DTween _xy = new(Vector2D.Zero, Vector2D.Zero, 0, EasingD.QuintOut);
         readonly DoubleTween _exp = new(0.0, 0.0, 0, EasingD.QuintOut);
-        readonly FloatTween _rotation = new(0f, 0f, 0, Easing.QuintOut);
+        readonly DoubleTween _rotation = new(0.0, 0.0, 0, EasingD.QuintOut);
 
         readonly FPSCounter _fps = new();
 
@@ -2967,7 +2970,7 @@ namespace GameProject {
         CWintabData _data = null!;
         #elif SDLLINUX
         XInput2Tablet _xiTablet = null!;
-        #elif BLAZORGL
+        #elif BROWSER
         /// <summary>Pen source the browser host installs before the game is built.</summary>
         public static PointerTablet? Pen;
         #endif
@@ -2976,7 +2979,7 @@ namespace GameProject {
         Vector2D _lastTablet = Vector2D.Zero;
         float _lastPressure = 0f;
         #endif
-        #if BLAZORGL
+        #if BROWSER
         Vector2 _penScreen = Vector2.Zero;
         bool _penContact = false;
         #endif

@@ -1,7 +1,7 @@
 using System;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
-#if !BLAZORGL
+#if !BROWSER
 using System.IO;
 #endif
 
@@ -53,7 +53,7 @@ namespace GameProject {
 
         static string? ReadText(string name) {
             if (Read != null) return Read(name);
-#if BLAZORGL
+#if BROWSER
             return null;
 #else
             string path = GetPath(name);
@@ -66,21 +66,21 @@ namespace GameProject {
                 Write(name, text);
                 return;
             }
-#if !BLAZORGL
+#if !BROWSER
             File.WriteAllText(GetPath(name), text);
 #endif
         }
 
         static bool Exists(string name) {
             if (Read != null) return Read(name) != null;
-#if BLAZORGL
+#if BROWSER
             return false;
 #else
             return File.Exists(GetPath(name));
 #endif
         }
 
-#if !BLAZORGL
+#if !BROWSER
         static readonly string _savePath = FindSavePath();
         static string GetPath(string name) => Path.Combine(_savePath, name);
 

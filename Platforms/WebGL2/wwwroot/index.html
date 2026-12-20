@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Mitten</title>
+    <link rel="icon" href="./favicon.ico">
+    <style>
+        html,
+        body {
+            margin: 0;
+            background: #000;
+            overscroll-behavior: none;
+        }
+
+        /* `vh` is the viewport with the browser's own bars hidden, so on a phone that isn't in
+           fullscreen the bottom of the canvas would end up behind them and take the button bar
+           with it. `dvh` is the part actually on screen. Second, so the pair before it stays
+           the fallback for a browser that doesn't know it. */
+        #monogame-host {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            width: 100dvw;
+            height: 100dvh;
+            overflow: hidden;
+        }
+
+        #canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            border: 0;
+            outline: none;
+            background: #000;
+            touch-action: none;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        #mitten-loading,
+        #mitten-error {
+            position: absolute;
+            z-index: 1;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #000;
+            color: #d4d4d8;
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            text-align: center;
+        }
+
+        #mitten-loading {
+            pointer-events: none;
+            opacity: 1;
+            transition: opacity 250ms ease-out;
+        }
+
+        #mitten-error[hidden] {
+            display: none;
+        }
+
+        .mitten-loading-made { font-size: 0.85em; }
+        .mitten-loading-made img { display: block; width: 9em; margin: 0.5em auto 0; }
+        .mitten-loading-text { margin-top: 0.5em; font-size: 1.8em; }
+
+        #mitten-error-message { max-width: 32em; margin: 1em; }
+        #mitten-error a { color: #d4d4d8; }
+    </style>
+</head>
+<body>
+    <main id="monogame-host">
+        <canvas id="canvas" aria-label="Mitten drawing canvas"></canvas>
+        <section id="mitten-loading" aria-label="Loading">
+            <div>
+                <div class="mitten-loading-made">Made with<a href="https://monogame.net"><img src="mglogo.svg" alt="MonoGame"></a></div>
+                <div class="mitten-loading-text" role="status">loading...</div>
+            </div>
+        </section>
+        <section id="mitten-error" hidden role="alert">
+            <div>
+                <p id="mitten-error-message"></p>
+                <a href="">Reload</a>
+            </div>
+        </section>
+    </main>
+    <noscript><p>Mitten requires JavaScript.</p></noscript>
+
+    <script>
+        // The drawing is kept in IndexedDB rather than localStorage. localStorage caps out
+        // around 5 MB and itch.io serves every html5 game from one origin, so that cap is
+        // shared with every other game the player has opened, while a 1300 segment sketch
+        // already writes ~580 KB. The settings and the palette are small and stay in
+        // localStorage, under a prefix that says which game they belong to.
+        //
+        // `LoadDrawing` runs inside `LoadContent` and is synchronous, so it can't await
+        // anything. IndexedDB has no synchronous API, so every key is fetched into `mittenFiles`
+        // before the game is built and the game reads out of that.
+        //
+        // The database, the store and the keys are the ones the KNI build used, so a drawing
+        // saved there opens here.
+        const MITTEN_DB = 'mitten';
+        const MITTEN_STORE = 'files';
+        const MITTEN_PREFIX = 'mitten/';
+
+        var mittenFiles = {};
+
+        // The drawing and the backups a version migration leaves next to it, which are full
+        // copies of it and just as far past what localStorage would hold.
+        function mittenIsDrawing(name)
+        {
+            return name.startsWith('Drawing');
+        }
+
+        function mittenReq(request)
+        {
+            return new Promise(function (resolve, reject)
+            {
+                request.onsuccess = function () { resolve(request.result); };
+                request.onerror = function () { reject(request.error); };
+            });
+        }
+
+        function mittenOpen()
+        {
+            return new Promise(function (resolve, reject)
+            {
+                var rq = indexedDB.open(MITTEN_DB, 1);
+                rq.onupgradeneeded = function () { rq.result.createObjectStore(MITTEN_STORE); };
+                rq.onsuccess = function () { resolve(rq.result); };
+                rq.onerror = function () { reject(rq.error); };
+            });
+        }
+
+        globalThis.mittenLoad = async function ()
+        {
+            try
+            {
+                var db = await mittenOpen();
+                var store = db.transaction(MITTEN_STORE, 'readonly').objectStore(MITTEN_STORE);
+                var keys = await mittenReq(store.getAllKeys());
+                var values = await mittenReq(store.getAll());
+                for (var i = 0; i < keys.length; i++) mittenFiles[keys[i]] = values[i];
+            }
+            catch (e)
+            {
+                // A private window with storage turned off lands here. Drawing on a canvas that
+                // won't persist beats refusing to start.
+                console.error('mitten: could not read stored drawings', e);
+            }
+        };
+
+        globalThis.mittenRead = function (name)
+        {
+            if (!mittenIsDrawing(name))
+            {
+                try { return localStorage.getItem(MITTEN_PREFIX + name); }
+                catch (e) { return null; }
+            }
+
+            var text = mittenFiles[name];
+            return text === undefined ? null : text;
+        };
+
+        // The copy in `mittenFiles` is what the game reads back, so it updates now while the
+        // write behind it settles whenever it settles.
+        globalThis.mittenWrite = function (name, text)
+        {
+            if (!mittenIsDrawing(name))
+            {
+                try { localStorage.setItem(MITTEN_PREFIX + name, text); }
+                catch (e) { console.error('mitten: could not save ' + name, e); }
+                return;
+            }
+
+            mittenFiles[name] = text;
+            mittenOpen()
+                .then(function (db)
+                {
+                    var tx = db.transaction(MITTEN_STORE, 'readwrite');
+                    tx.objectStore(MITTEN_STORE).put(text, name);
+                })
+                .catch(function (e) { console.error('mitten: could not save the drawing', e); });
+        };
+
+        // Nothing in a browser corresponds to quitting a game, so the drawing is written on a
+        // timer and again as the page goes away. `visibilitychange` is the one that does the
+        // work: switching tabs or apps fires it early enough for the write to land, while
+        // `pagehide` can arrive too late for IndexedDB to commit and is only a backstop.
+        var mittenSave = null;
+
+        globalThis.mittenOnSave = function (save) { mittenSave = save; };
+
+        function mittenSaveNow()
+        {
+            if (!mittenSave) return;
+            try { mittenSave(); }
+            catch (e) { console.error('mitten: save failed', e); }
+        }
+
+        document.addEventListener('visibilitychange', function ()
+        {
+            if (document.visibilityState === 'hidden') mittenSaveNow();
+        });
+        window.addEventListener('pagehide', mittenSaveNow);
+        setInterval(mittenSaveNow, 30000);
+
+        // The host sizes the canvas's backing store in device pixels while the element stays
+        // sized in CSS pixels, so strokes render at the screen's real resolution instead of
+        // being magnified from a third of it on a phone. The game keeps laying out in CSS
+        // pixels and scales its view by this.
+        globalThis.mittenUiScale = function () { return window.devicePixelRatio || 1; };
+
+        // Pen pressure. The mouse and touch input MonoGame reads carry no pressure, so the
+        // pen's points are collected here and the game drains them once a frame, the same way
+        // it drains Wintab packets on Windows.
+        //
+        // Pen only. A mouse reports 0.5 while it is down and a finger around 1, and letting
+        // those through here would draw every mouse stroke at half thickness. They keep going
+        // through MonoGame's own mouse and touch input.
+        //
+        // A pointer moves faster than a frame does, so `getCoalescedEvents` is what keeps the
+        // points the browser dropped between frames. Without it a fast stroke comes out as a
+        // handful of long straight segments.
+        var mittenPenQueue = [];
+        var mittenSawPen = false;
+        var mittenPenDown = false;
+
+        // Which device the brush follows. A pen leaving proximity hands the system cursor back
+        // to the mouse, and the browser reports that as a `pointermove` at wherever the mouse
+        // has been parked all along. That is indistinguishable from the player reaching for the
+        // mouse except in one way: the position hasn't changed. So only a mouse that moved
+        // somewhere new takes the brush back.
+        var mittenPenOwns = false;
+        var mittenMouseAt = '';
+        var mittenPenX = 0, mittenPenY = 0, mittenPenPressure = 0;
+
+        window.addEventListener('pointermove', function (e)
+        {
+            if (e.pointerType !== 'mouse') return;
+
+            var at = e.clientX + ',' + e.clientY;
+            if (mittenMouseAt !== '' && at !== mittenMouseAt) mittenPenOwns = false;
+            mittenMouseAt = at;
+        }, true);
+
+        globalThis.mittenPenOwnsCursor = function () { return mittenPenOwns; };
+
+        // A pen contact reaches the page three times over: as the pointer events above, as
+        // compatibility mouse events, and as a `touchstart` that Windows Ink raises even where
+        // `maxTouchPoints` is 0. MonoGame feeds the last two into its mouse and touch state,
+        // and `_draw` takes either as a press, so whichever one wins the frame sends the stroke
+        // down the mouse path at one width.
+        //
+        // Canceling `pointerdown` drops the mouse stream. Touch needs the events swallowed
+        // outright, and `pointerdown` always arrives before `touchstart`, so the flag is set by
+        // the time the first one lands. Capture on `window`, which runs ahead of the listeners
+        // on the canvas. A finger held down while the pen draws goes with them, which is the
+        // palm rejection a drawing app wants anyway.
+        var mittenTouchFromPen = false;
+
+        function mittenSwallowTouch(e)
+        {
+            // Decided once, at `touchstart`, and held for the rest of the sequence. The pen's
+            // `pointerup` lands before its `touchend`, so a per-event check would clear the
+            // flag with the sequence still going and hand MonoGame the tail of it.
+            if (e.type === 'touchstart' && mittenPenDown) mittenTouchFromPen = true;
+            if (!mittenTouchFromPen) return;
+
+            e.preventDefault();
+            e.stopImmediatePropagation();
+
+            if (e.touches.length === 0) mittenTouchFromPen = false;
+        }
+
+        ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(function (t)
+        {
+            window.addEventListener(t, mittenSwallowTouch, { capture: true, passive: false });
+        });
+
+        function mittenPen(e)
+        {
+            if (e.pointerType !== 'pen') return;
+            mittenSawPen = true;
+            mittenPenOwns = true;
+
+            var points = (e.type === 'pointermove' && e.getCoalescedEvents)
+                ? e.getCoalescedEvents() : [e];
+            var lifted = e.type === 'pointerup' || e.type === 'pointercancel';
+
+            // Relative to the canvas, since that is what the game's coordinates start from.
+            // The canvas itself rather than `e.target`, which is only the same element while
+            // the contact lands inside it.
+            var canvas = document.getElementById('canvas');
+
+            if (e.type === 'pointerdown')
+            {
+                mittenPenDown = true;
+                e.preventDefault();
+                // The focus and activation a `mousedown` would have brought, since a pen-only
+                // player now sends nothing else.
+                canvas.focus({ preventScroll: true });
+                mittenEnsureActive(false);
+            }
+            else if (lifted)
+            {
+                mittenPenDown = false;
+            }
+
+            var box = canvas.getBoundingClientRect();
+
+            for (var i = 0; i < points.length; i++)
+            {
+                var p = points[i];
+                mittenPenQueue.push(p.clientX - box.left, p.clientY - box.top, lifted ? 0 : p.pressure);
+            }
+
+            mittenPenX = e.clientX - box.left;
+            mittenPenY = e.clientY - box.top;
+            mittenPenPressure = lifted ? 0 : e.pressure;
+        }
+
+        // On the window and in the capture phase: a pen that lands a pixel outside the canvas
+        // is still drawing, and the flag has to be set before the touch listeners above run.
+        window.addEventListener('pointerdown', mittenPen, true);
+        window.addEventListener('pointermove', mittenPen, true);
+        window.addEventListener('pointerup', mittenPen, true);
+        window.addEventListener('pointercancel', mittenPen, true);
+        window.addEventListener('lostpointercapture', function (e)
+        {
+            if (e.pointerType === 'pen') mittenPenDown = false;
+        }, true);
+
+        globalThis.mittenPenSeen = function () { return mittenSawPen; };
+
+        // Where the pen is now, kept apart from the queue so a frame that is sizing the brush
+        // or picking a color can read it without eating the points a stroke is built from.
+        globalThis.mittenPenState = function ()
+        {
+            return [mittenPenX, mittenPenY, mittenPenPressure];
+        };
+
+        globalThis.mittenDrainPen = function ()
+        {
+            var out = mittenPenQueue;
+            mittenPenQueue = [];
+            return out;
+        };
+
+        // The host drives `Game.IsActive` off the window's focus and blur events and the page's
+        // visibility, and Apos.Input gates every condition on it, so an inactive game can't
+        // report a press. The pointer position isn't gated, which is why this shows up as a
+        // brush that follows the cursor without ever drawing.
+        //
+        // In an iframe that state sticks: coming back to a backgrounded itch.io page fires no
+        // focus event on the frame, and the host's visibility check asks `document.hasFocus()`,
+        // which the frame answers no. A pointer arriving is proof the player is on the game
+        // whatever the frame thinks, so the missing focus is synthesized. The host only listens
+        // for the event, so dispatching one is enough.
+        //
+        // Mirrors the host's own flag rather than asking the browser, using the same three
+        // listeners it does.
+        var mittenActive = false;
+        window.addEventListener('focus', function () { mittenActive = true; });
+        window.addEventListener('blur', function () { mittenActive = false; });
+        document.addEventListener('visibilitychange', function ()
+        {
+            mittenActive = !document.hidden && document.hasFocus();
+        });
+
+        /// force: dispatch even when the game already reads active. For the rare transitions,
+        /// where a redundant activation is cheaper than staying wrong.
+        function mittenEnsureActive(force)
+        {
+            if (document.visibilityState === 'hidden') return;
+            if (mittenActive && !force) return;
+            window.dispatchEvent(new Event('focus'));
+        }
+
+        // Deferred, so this lands after the host's own listener for the same event has had its
+        // say.
+        function mittenEnsureActiveLater()
+        {
+            setTimeout(function () { mittenEnsureActive(true); }, 0);
+        }
+
+        document.addEventListener('visibilitychange', function ()
+        {
+            if (document.visibilityState === 'visible') mittenEnsureActiveLater();
+        });
+        window.addEventListener('pageshow', mittenEnsureActiveLater);
+        // Entering or leaving fullscreen moves focus without telling the frame about it.
+        document.addEventListener('fullscreenchange', mittenEnsureActiveLater);
+        document.addEventListener('webkitfullscreenchange', mittenEnsureActiveLater);
+        // Capture, so the game is active before the canvas's own handler queues the contact.
+        // Not forced, so an ordinary stroke doesn't raise an activation every time.
+        window.addEventListener('touchstart', function () { mittenEnsureActive(false); }, true);
+        window.addEventListener('mousedown', function (e)
+        {
+            mittenEnsureActive(false);
+
+            // The middle button pans and zooms the camera. A browser answers it with the
+            // autoscroll cursor, and outside fullscreen it scrolls the page under the game
+            // along with it. Canceling the default drops both, and the game still sees the
+            // button.
+            if (e.button === 1) e.preventDefault();
+        }, true);
+
+        // The browser claims most of what the game binds. Alt on its own moves focus to the
+        // browser's menu, Ctrl+S saves the page, Ctrl with a digit switches tab, F3 is find
+        // again, and the arrows and space scroll the itch.io page around the frame.
+        //
+        // Nothing in the game takes typed text, so the page keeps every key by default and
+        // hands back only the ones a player needs to get out of a stuck game. Preventing the
+        // default doesn't stop the event reaching the game.
+        //
+        // Some shortcuts arrive already uncancelable and there is nothing to be done about
+        // them: Ctrl+W, Ctrl+T and Ctrl+N belong to the browser no matter what the page says.
+        var mittenBrowserKeys = new Set(['F5', 'F11', 'F12']);
+
+        function mittenIsBrowserKey(e)
+        {
+            if (mittenBrowserKeys.has(e.key)) return true;
+
+            var ctrl = e.ctrlKey || e.metaKey;
+            var key = (e.key || '').toUpperCase();
+
+            // Reload, so a wedged game can be restarted.
+            if (ctrl && key === 'R') return true;
+            // The devtools, and the console a bug report comes from.
+            if (ctrl && e.shiftKey && (key === 'I' || key === 'J' || key === 'C')) return true;
+
+            return false;
+        }
+
+        window.addEventListener('keydown', function (e)
+        {
+            if (!mittenIsBrowserKey(e)) e.preventDefault();
+        });
+
+        // Chromium moves focus to its own UI when Alt is tapped and released, so the release
+        // has to be swallowed alongside the press. Alt only, since the rest do their damage on
+        // the way down.
+        window.addEventListener('keyup', function (e)
+        {
+            if (e.key === 'Alt') e.preventDefault();
+        });
+
+        // Keeps the wheel from scrolling the outer page when the game is embedded in one, like
+        // on itch.io.
+        window.addEventListener('wheel', function (e) { e.preventDefault(); }, { passive: false });
+    </script>
+
+    <script type="module">
+        const loading = document.getElementById('mitten-loading');
+        const errorScreen = document.getElementById('mitten-error');
+        const errorMessage = document.getElementById('mitten-error-message');
+
+        function showError(message)
+        {
+            loading.remove();
+            errorMessage.textContent = message;
+            errorScreen.hidden = false;
+        }
+
+        try
+        {
+            const { start } = await import('./_monogame/monogame-web-host.js');
+            start({
+                root: document.getElementById('monogame-host'),
+                canvas: document.getElementById('canvas'),
+                onFirstFrame: () =>
+                {
+                    loading.style.opacity = '0';
+                    setTimeout(() => loading.remove(), 300);
+                },
+                onError: ({ stage, code, message }) => showError(`${stage}: ${code} - ${message}`)
+            });
+        }
+        catch (error)
+        {
+            showError(error instanceof Error ? error.message : 'Mitten could not start.');
+        }
+    </script>
+</body>
+</html>

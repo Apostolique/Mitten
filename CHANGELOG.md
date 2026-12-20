@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 - Nothing yet!
 
+## [3.6.0] - 2026-12-20
+
+### Changed
+
+- The browser version runs on MonoGame's web platform instead of KNI. Drawings saved in the browser carry over.
+- Updated MonoGame to 3.8.6.1, Apos.Shapes to 0.11.1, Apos.Input to 3.2.2 and Apos.Tweens to 0.3.0.
+
 ## [3.5.4] - 2026-09-07
 
 ### Fixed
@@ -446,7 +453,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - Undo and redo (disabled while drawing).
 - Saving drawings to disk.
 
-[Unreleased]: https://github.com/Apostolique/Mitten/compare/v3.5.4...HEAD
+[Unreleased]: https://github.com/Apostolique/Mitten/compare/v3.6.0...HEAD
+[3.6.0]: https://github.com/Apostolique/Mitten/compare/v3.5.4...v3.6.0
 [3.5.4]: https://github.com/Apostolique/Mitten/compare/v3.5.3...v3.5.4
 [3.5.3]: https://github.com/Apostolique/Mitten/compare/v3.5.2...v3.5.3
 [3.5.2]: https://github.com/Apostolique/Mitten/compare/v3.5.1...v3.5.2

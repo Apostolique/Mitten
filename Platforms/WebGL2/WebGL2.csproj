@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <AssemblyName>Mitten</AssemblyName>
+    <RootNamespace>GameProject</RootNamespace>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <WasmBuildNative>true</WasmBuildNative>
+    <MonoGamePlatform>WebGL2</MonoGamePlatform>
+    <DefineConstants>$(DefineConstants);BROWSER</DefineConstants>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- The only culture the game names is `CultureInfo.InvariantCulture`, so the three
+         icu*.dat files can go. itch.io serves `.dat` with no compression at all. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Nothing reads the `.br` and `.gz` copies, and they would double the size of the push
+         to itch. -->
+    <CompressionEnabled>false</CompressionEnabled>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MonoGame.Framework.Native" Version="3.8.7-preview.1" />
+    <PackageReference Include="MonoGame.Runtime.Browser.WebGL2" Version="3.8.7-preview.1" />
+    <PackageReference Include="Apos.Input" Version="3.2.2" />
+    <PackageReference Include="Apos.Shapes" Version="0.11.1" />
+    <PackageReference Include="Apos.Tweens" Version="0.3.0" />
+  </ItemGroup>
+
+  <!-- `SDL2.cs` is the SDL2 bindings the desktop tablet code reaches the window handle
+       through. The tablet paths themselves are behind `SDLWINDOWS`/`SDLLINUX` and compile to
+       nothing here. -->
+  <ItemGroup>
+    <Compile Include="../../Game/**/*.cs" Exclude="../../Game/SDL2.cs">
+      <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </Compile>
+  </ItemGroup>
+
+  <!-- Nothing here needs building: Apos.Shapes reads the font's outlines itself, so the file is
+       served as-is. The browser host stages whatever sits under `wwwroot/Content` where
+       `TitleContainer` looks for it. -->
+  <ItemGroup>
+    <Content Include="../../Content/**/*.ttf" Exclude="../../Content/bin/**;../../Content/obj/**">
+      <Link>wwwroot/Content/%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </Content>
+  </ItemGroup>
+
+</Project>

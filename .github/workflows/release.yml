@@ -9,7 +9,7 @@ env:
   ITCH_USER_NAME: apos
   ITCH_GAME_NAME: mitten
   DESKTOP_PATH: Platforms/DesktopGL
-  WEB_PATH: Platforms/BlazorGL.KNI
+  WEB_PATH: Platforms/WebGL2
 
 jobs:
   windows-linux-web:
@@ -21,10 +21,13 @@ jobs:
     - name: Setup .NET Core
       uses: actions/setup-dotnet@v4
       with:
-        # The desktop builds target net9.0; the KNI web build targets net8.0.
+        # The desktop builds target net9.0; the web build targets net10.0.
         dotnet-version: |
-          8.0.x
           9.0.x
+          10.0.x
+    # The web build compiles MonoGame's native runtime into its WebAssembly module.
+    - name: Install WebAssembly build tools
+      run: dotnet workload install wasm-tools
     - name: Get version from tag
       run: |
         TAGVERSION=$(git describe --tags --abbrev=0)
