@@ -25,9 +25,11 @@ jobs:
         dotnet-version: |
           9.0.x
           10.0.x
-    # The web build compiles MonoGame's native runtime into its WebAssembly module.
+    # The web build compiles MonoGame's native runtime into its WebAssembly module. The
+    # runner image can carry a newer SDK than the project targets, and the workload's name
+    # depends on that pairing, so the project says what it needs.
     - name: Install WebAssembly build tools
-      run: dotnet workload install wasm-tools
+      run: dotnet workload restore ${{ env.WEB_PATH }}
     - name: Get version from tag
       run: |
         TAGVERSION=$(git describe --tags --abbrev=0)
