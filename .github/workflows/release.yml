@@ -29,7 +29,7 @@ jobs:
     # runner image can carry a newer SDK than the project targets, and the workload's name
     # depends on that pairing, so the project says what it needs.
     - name: Install WebAssembly build tools
-      run: dotnet workload restore ${{ env.WEB_PATH }}
+      run: dotnet workload restore ${{ env.WEB_PATH }}/WebGL2.csproj
     - name: Get version from tag
       run: |
         TAGVERSION=$(git describe --tags --abbrev=0)
