@@ -70,11 +70,7 @@ namespace GameProject {
         public static Matrix UiMatrix => Matrix.CreateScale(UiScale, UiScale, 1f);
 
         protected override void Initialize() {
-            // The page sizes the canvas in the browser, in device pixels. A resizable window
-            // would have SDL size it again on every browser resize, in CSS pixels.
-            #if !BROWSER
             Window.AllowUserResizing = true;
-            #endif
 
             IsFixedTimeStep = _settings.IsFixedTimeStep;
             _graphics.SynchronizeWithVerticalRetrace = _settings.IsVSync;

@@ -107,16 +107,13 @@ dotnet run --project Platforms/DesktopGL
 dotnet run --project Platforms/WindowsDX
 ```
 
-The browser build runs on MonoGame's WebGL2 platform. It needs the .NET 10 SDK and the
-WebAssembly build tools:
+The browser build runs on MonoGame's WebGL2 platform. It needs the .NET 10 SDK and the WebAssembly build tools:
 
 ```
 dotnet workload install wasm-tools
 ```
 
-It has to be tested against published output rather than `dotnet run`. The font is linked
-in as a static web asset, which only lands in `wwwroot` on publish, so `dotnet run` serves
-it empty and the game dies while loading. Publish it and serve `artifacts/web/wwwroot`:
+It has to be tested against published output rather than `dotnet run`. The font is linked in as a static web asset, which only lands in `wwwroot` on publish, so `dotnet run` serves it empty and the game dies while loading. Publish it and serve `artifacts/web/wwwroot`:
 
 ```
 dotnet publish Platforms/WebGL2 -c Release --output artifacts/web
