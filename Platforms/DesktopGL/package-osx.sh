@@ -65,7 +65,10 @@ find "$CONTENTS/MacOS" -mindepth 2 -type f -exec sh -c '
     set -e
     for f do
         case $(file -b "$f") in
-            *Mach-O*) codesign --force --sign - "$f" ;;
+            *Mach-O*)
+                # codesign fails on the times in some of the signatures .NET ships with.
+                codesign --remove-signature "$f" || true
+                codesign --force --sign - "$f" ;;
         esac
     done
 ' sh {} +
