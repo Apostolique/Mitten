@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+- Nothing yet!
+
+## [3.7.0] - 2026-12-24
+
 ### Added
 
 - The drawing saves itself every 30 seconds while there are changes to save.
@@ -475,7 +479,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - Undo and redo (disabled while drawing).
 - Saving drawings to disk.
 
-[Unreleased]: https://github.com/Apostolique/Mitten/compare/v3.6.0...HEAD
+[Unreleased]: https://github.com/Apostolique/Mitten/compare/v3.7.0...HEAD
+[3.7.0]: https://github.com/Apostolique/Mitten/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/Apostolique/Mitten/compare/v3.5.4...v3.6.0
 [3.5.4]: https://github.com/Apostolique/Mitten/compare/v3.5.3...v3.5.4
 [3.5.3]: https://github.com/Apostolique/Mitten/compare/v3.5.2...v3.5.3
