@@ -29,12 +29,12 @@
     <PackageReference Include="MonoGame.Runtime.Browser.WebGL2" Version="3.8.7-preview.1" />
     <PackageReference Include="Apos.Input" Version="3.2.2" />
     <PackageReference Include="Apos.Shapes" Version="0.11.1" />
+    <PackageReference Include="Apos.Tablet" Version="0.1.0" />
     <PackageReference Include="Apos.Tweens" Version="0.3.0" />
   </ItemGroup>
 
-  <!-- `SDL2.cs` is the SDL2 bindings the desktop tablet code reaches the window handle
-       through. The tablet paths themselves are behind `SDLWINDOWS`/`SDLLINUX` and compile to
-       nothing here. -->
+  <!-- `SDL2.cs` is the SDL2 bindings the desktop builds get the window handle for the tablet
+       from. -->
   <ItemGroup>
     <Compile Include="../../Game/**/*.cs" Exclude="../../Game/SDL2.cs">
       <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>

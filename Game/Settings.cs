@@ -1,3 +1,4 @@
+using Apos.Tablet;
 using System.Text.Json.Serialization;
 
 namespace GameProject {
@@ -11,6 +12,9 @@ namespace GameProject {
         public bool IsFullscreen { get; set; } = false;
         public bool IsBorderless { get; set; } = false;
         public bool ShowMouse { get; set; } = true;
+        // Where pen pressure comes from: Auto, Wintab, or WindowsInk. Picking one
+        // is for a Windows driver that says it supports Wintab but doesn't.
+        public TabletApi TabletApi { get; set; } = TabletApi.Auto;
         // Temporary mode (T): how long after pen-down a stroke's start lingers
         // before the erase front sets off after it, and how fast the front moves
         // relative to the speed the stroke was drawn.
@@ -20,7 +24,8 @@ namespace GameProject {
 
     [JsonSourceGenerationOptionsAttribute(
         PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
-        WriteIndented = true)]
+        WriteIndented = true,
+        UseStringEnumConverter = true)]
     [JsonSerializable(typeof(Settings))]
     internal partial class SettingsContext : JsonSerializerContext { }
 }

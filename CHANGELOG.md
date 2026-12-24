@@ -9,6 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Added
 
 - The drawing saves itself every 30 seconds while there are changes to save.
+- Pen pressure works through Windows Ink, for tablets without a Wintab driver.
+- The tablet API can be picked in Settings.json (`tabletApi`).
+- Pen pressure works in the WindowsDX build.
+- Pen pressure works on macOS.
 
 ### Changed
 
@@ -19,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Fixed
 
+- Slow pen strokes are smoother. Positions are no longer rounded to whole pixels.
+- Pen strokes land in the right place when monitors have different heights.
 - Undoing or redoing while a pen stroke is in progress no longer crashes.
 - A save that gets interrupted no longer leaves a broken Drawing.json behind.
 - Letting go of the mouse while holding Alt no longer leaves the stroke stuck to the cursor.

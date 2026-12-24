@@ -82,7 +82,7 @@ Saved next to the application's executable. On macOS they go to
 `Mitten.app` and updating the app would take the bundle's contents with it.
 
 * Drawing.json - Your whole canvas is saved there including undo redo and camera position.
-* Settings.json - Window settings are saved here. Includes if the app should start in fullscreen, vsync and fixed timestep.
+* Settings.json - Window settings are saved here. Includes if the app should start in fullscreen, vsync and fixed timestep. On Windows, `tabletApi` picks where pen pressure comes from: `Auto`, `Wintab`, or `WindowsInk`. You can try `WindowsInk` if your tablet draws without pressure.
 
 In the browser there is no directory to write to, so the same files go to the browser's own
 storage under a `mitten/` prefix. The drawing goes to IndexedDB and the rest to

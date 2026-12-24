@@ -1,12 +1,7 @@
-﻿// Wintab on Windows, XInput2 on Linux, pointer events in the browser. Three sources, one set
-// of (x, y, pressure) packets, so everything downstream of the enumerator is shared.
-#if SDLWINDOWS || SDLLINUX || BROWSER
-#define TABLET
-#endif
-
-using Apos.Input;
+﻿using Apos.Input;
 using Track = Apos.Input.Track;
 using Apos.Shapes;
+using Apos.Tablet;
 using Apos.Tweens;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -17,15 +12,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.IO;
-using System.Collections;
 using System.Threading.Tasks;
 
-#if SDLWINDOWS
-using Apos.WintabDN;
-#endif
-
 // TODO:
-//       Add tablet pressure sensitivity on macOS. (Windows uses Wintab, Linux uses XInput2.)
 //       Rotation controls like Krita.
 
 namespace GameProject {
@@ -51,17 +40,12 @@ namespace GameProject {
         /// </remarks>
         public static float UiScale = 1f;
 
-        /// <summary>Where the pointer is on screen. A pen press stops `Pointer.Position`
-        /// from moving, the tip and a barrel button alike, so the pen answers for itself
-        /// while it owns the cursor.</summary>
-        private Vector2 PointerScreen {
-            get {
-                #if BROWSER
-                if (_tabletIsValid && Pen!.OwnsCursor) return _penScreen;
-                #endif
-                return Pointer.Position;
-            }
-        }
+        /// <summary>Where the pointer is on screen. In a browser a pen press stops
+        /// `Pointer.Position` from moving, the tip and a barrel button alike, so the pen
+        /// answers for itself while it owns the cursor.</summary>
+        private Vector2 PointerScreen => _tablet is { OwnsCursor: true }
+            ? new Vector2(_tablet.State.X, _tablet.State.Y)
+            : Pointer.Position;
 
         /// <summary>Screen size in the units the game lays out in.</summary>
         public Vector2 ViewSize =>
@@ -84,33 +68,7 @@ namespace GameProject {
 
             _settings.IsFullscreen = _settings.IsFullscreen || _settings.IsBorderless;
 
-            #if SDLWINDOWS || SDLLINUX
-            SDL2.SDL.SDL_SysWMinfo systemInfo = new();
-            SDL2.SDL.SDL_VERSION(out systemInfo.version);
-            SDL2.SDL.SDL_GetWindowWMInfo(Window.Handle, ref systemInfo);
-
-            try {
-                #if SDLWINDOWS
-                Console.WriteLine($"Device {CWintabInfo.GetDeviceInfo()}");
-                _logContext = CWintabInfo.GetDefaultSystemContext(ECTXOptionValues.CXO_MESSAGES);
-                _logContext.Open(systemInfo.info.win.window, true);
-                Console.WriteLine($"Context: {_logContext.HCtx}");
-                _tabletIsValid = _logContext.HCtx != 0;
-                if (_tabletIsValid) {
-                    _data = new CWintabData(_logContext);
-                }
-                #else
-                if (systemInfo.subsystem == SDL2.SDL.SDL_SYSWM_TYPE.SDL_SYSWM_X11) {
-                    _xiTablet = new XInput2Tablet(systemInfo.info.x11.window);
-                    _tabletIsValid = _xiTablet.IsValid;
-                } else {
-                    Console.WriteLine($"Tablet: pressure requires X11 or XWayland (got {systemInfo.subsystem}). Try launching with SDL_VIDEODRIVER=x11.");
-                }
-                #endif
-            } catch (Exception ex) {
-                Console.WriteLine($"Tablet Exception {ex}");
-            }
-            #endif
+            OpenTablet();
 
             // The canvas fills the frame it is served in and the page owns its size, so there
             // is no window here to place, size, or take fullscreen.
@@ -157,13 +115,7 @@ namespace GameProject {
         }
 
         protected override void UnloadContent() {
-            #if SDLWINDOWS
-            if (_logContext is not null && _logContext.HCtx != 0) {
-                _logContext.Close();
-            }
-            #elif SDLLINUX
-            _xiTablet?.Dispose();
-            #endif
+            _tablet?.Dispose();
 
             SaveOnExit();
             // SavePalette(); // Not required unless we code a palette creation UI.
@@ -197,33 +149,19 @@ namespace GameProject {
         #endif
 
         protected override void Update(GameTime gameTime) {
-            #if TABLET
-            bool tabletProcessed = false;
-            #endif
-            #if SDLLINUX
-            // Pumps hotplug events so a tablet plugged in after startup starts working.
-            _tabletIsValid = _xiTablet is not null && _xiTablet.IsValid;
-            #elif BROWSER
+            #if BROWSER
             // A rotation or a browser zoom moves it, so it's read every frame.
             UiScale = Math.Clamp((float)BrowserHost.UiScale(), 1f, 8f);
-
-            // A player can pick a pen up at any point, and nothing announces it, so this asks
-            // every frame rather than once at startup.
-            _tabletIsValid = Pen is not null && Pen.IsValid;
-            if (_tabletIsValid) {
-                var pen = Pen!.State;
-                _penScreen = new Vector2(pen.X, pen.Y);
-                _penContact = pen.Pressure > 0f;
-            }
             #endif
+
+            _tablet?.Update();
+            _tabletIsValid = _tablet is { IsConnected: true };
 
             // A pen presses no mouse button in a browser, so its own contact stands in for one.
             // Settled here rather than in the branch below, since the press is an edge and the
             // frames that miss the branch still have to see it go by.
-            _thicknessHeld = _thickness.Held();
-            #if BROWSER
-            _thicknessHeld = _thicknessHeld || (_thicknessMods.Held() && _penContact);
-            #endif
+            _thicknessHeld = _thickness.Held()
+                || (_thicknessMods.Held() && _tablet is { OwnsCursor: true, State.Pressure: > 0f });
             bool thicknessPressed = _thicknessHeld && !_thicknessHeldLast;
             _thicknessHeldLast = _thicknessHeld;
 
@@ -257,10 +195,8 @@ namespace GameProject {
 
             UpdateTouchUi();
 
-            #if TABLET
             // Unplugging a tablet mid stroke means its lift never arrives.
             if (_isTabletDrawing && !_tabletIsValid) FinishStroke();
-            #endif
 
             if (_pickColor.Held()) {
                 FinishStroke();
@@ -288,12 +224,13 @@ namespace GameProject {
                     var diffX = (PointerScreen.X - _thicknessStart.X) / 2f;
                     _radius = MathHelper.Clamp(_radiusStart + diffX, 0.5f, 1000f);
                 } else {
-                    #if TABLET
+                    // macOS reports the pen as a pressed mouse button before its packets come
+                    // in, so the mouse can get to the stroke first.
+                    if (_isMouseDrawing && (PenTouched() || PenClicked)) _isMouseDrawing = false;
+
                     if (!_isMouseDrawing && _tabletIsValid) {
                         StrokeWithTablet(gameTime.TotalGameTime.TotalMilliseconds);
-                        tabletProcessed = true;
                     }
-                    #endif
 
                     // The two fingers of a pinch and the one holding a button are contacts
                     // like any other, so the stroke has to stand down for as long as
@@ -413,12 +350,6 @@ namespace GameProject {
             }
 
             UpdateTempStrokes();
-
-            #if TABLET
-            if (!tabletProcessed && _tabletIsValid) {
-                UpdateTablet();
-            }
-            #endif
 
             UpdateAutosave();
             SkipIdleDraw();
@@ -593,53 +524,17 @@ namespace GameProject {
             base.Draw(gameTime);
         }
 
-        #if TABLET
-        private void UpdateTablet() {
-            #if SDLWINDOWS
-            _data.FlushDataPackets(100);
-            #elif SDLLINUX
-            _xiTablet.Flush();
-            #else
-            // The page queues points whether the game is drawing or not, so a frame spent
-            // sizing the brush or picking a color drops them rather than letting them pile up
-            // into a stroke that lands whenever the modifier comes back up.
-            Pen!.GetPackets();
-            #endif
-        }
-
         private void StrokeWithTablet(double totalTime) {
-            bool ranOnce = false;
+            ReadOnlySpan<TabletPacket> packets = _tablet!.Packets;
 
-            #if SDLWINDOWS
-            using IEnumerator<(float, float, float)> t = new QueryTablet(_data);
-            #elif SDLLINUX
-            using IEnumerator<(float, float, float)> t = _xiTablet.GetPackets();
-            #else
-            using IEnumerator<(float, float, float)> t = Pen!.GetPackets();
-            #endif
-            bool isValid;
+            // A frame without packets still goes around once, with the last one.
+            int i = 0;
             do {
-                isValid = t.MoveNext();
-
-                if (ranOnce && !isValid) {
-                    break;
-                }
-
-                _tabletPressure = 0;
                 Vector2D currentCursor;
 
-                if (isValid) {
-                    float x = t.Current.Item1;
-                    float y = t.Current.Item2;
-                    _tabletPressure = t.Current.Item3;
-
-                    #if SDLWINDOWS
-                    // Wintab reports bottom-up screen coordinates; XInput2 packets are already window-relative.
-                    y = GraphicsAdapter.DefaultAdapter.CurrentDisplayMode.Height - y - Window.ClientBounds.Y - 1;
-                    x -= Window.ClientBounds.X;
-                    #endif
-
-                    currentCursor = _camera.ScreenToWorld(x, y);
+                if (i < packets.Length) {
+                    _tabletPressure = packets[i].Pressure;
+                    currentCursor = _camera.ScreenToWorld(packets[i].X, packets[i].Y);
                     _lastTablet = currentCursor;
                     _lastPressure = _tabletPressure;
 
@@ -682,14 +577,57 @@ namespace GameProject {
                     CommitPending();
                 }
 
-                ranOnce = true;
-            } while (true);
+                i++;
+            } while (i < packets.Length);
         }
-        #endif
+
+        /// <summary>Whether a hovering pen has a side button down. On macOS those can come in as
+        /// a left click, even when the driver has them set to right click.</summary>
+        private bool PenClicked => _tablet is { Api: TabletApi.AppKit }
+            && (_tablet.State.Buttons & TabletButtons.Tip) == 0
+            && (_tablet.State.Buttons & (TabletButtons.Lower | TabletButtons.Upper)) != 0;
+
+        private bool PenTouched() {
+            if (_tablet is null) return false;
+            foreach (TabletPacket packet in _tablet.Packets) {
+                if ((packet.Buttons & TabletButtons.Tip) != 0) return true;
+            }
+            return false;
+        }
+
+        private void OpenTablet() {
+            #if BROWSER
+            _tablet = Pen;
+            #else
+            nint window = Window.Handle;
+            #if !WINDOWSDX
+            // SDL hands out its own window, so this asks for the one the system knows.
+            SDL2.SDL.SDL_SysWMinfo info = new();
+            SDL2.SDL.SDL_VERSION(out info.version);
+            SDL2.SDL.SDL_GetWindowWMInfo(window, ref info);
+            switch (info.subsystem) {
+                case SDL2.SDL.SDL_SYSWM_TYPE.SDL_SYSWM_WINDOWS:
+                    window = info.info.win.window;
+                    break;
+                case SDL2.SDL.SDL_SYSWM_TYPE.SDL_SYSWM_X11:
+                    window = info.info.x11.window;
+                    break;
+                case SDL2.SDL.SDL_SYSWM_TYPE.SDL_SYSWM_COCOA:
+                    window = info.info.cocoa.window;
+                    break;
+                default:
+                    Console.WriteLine($"Tablet: pressure requires X11 or XWayland (got {info.subsystem}). Try launching with SDL_VIDEODRIVER=x11.");
+                    return;
+            }
+            #endif
+            _tablet = TabletInput.Open(window, _settings.TabletApi);
+            Console.WriteLine($"Tablet: {_tablet?.Name ?? "none"}");
+            #endif
+        }
 
         private void StrokeWithMouse() {
             _tabletPressure = 1f;
-            if (_draw.Pressed()) {
+            if (_draw.Pressed() && !PenClicked) {
                 _start = _mouseWorld;
                 _isMouseDrawing = true;
             }
@@ -2103,70 +2041,6 @@ namespace GameProject {
             public float Rotation;
         }
 
-        #if SDLWINDOWS
-        private struct QueryTablet : IEnumerator<(float, float, float)>, IEnumerable<(float, float, float)> {
-            public QueryTablet(CWintabData data) {
-                _count = 0;
-                _at = data.GetDataPackets(100, true, ref _count);
-                _maxPressure = CWintabInfo.GetMaxPressure();
-                if (_count > 0) {
-                    _isDone = false;
-                } else {
-                    _isDone = true;
-                }
-                _isStarted = false;
-                _current = default;
-            }
-
-            public readonly (float, float, float) Current => _current!.Value;
-
-            readonly object IEnumerator.Current {
-                get {
-                    if (!_isStarted || _isDone) {
-                        throw new InvalidOperationException("Enumeration has either not started or has already finished.");
-                    }
-                    return _current!;
-                }
-            }
-
-            public readonly void Dispose() { }
-
-            public bool MoveNext() {
-                _isStarted = true;
-
-                if (_index < _count) {
-                    WintabPacket wp = _at[_index];
-                    _current = (wp.pkX, wp.pkY, wp.pkNormalPressure / _maxPressure);
-                    _index++;
-                    return true;
-                } else {
-                    _isDone = true;
-                    _current = default;
-                }
-
-                return false;
-            }
-
-            public void Reset() {
-                _index = 0;
-                _isDone = false;
-                _isStarted = false;
-                _current = default;
-            }
-
-            public readonly IEnumerator<(float, float, float)> GetEnumerator() => this;
-            readonly IEnumerator IEnumerable.GetEnumerator() => this;
-
-            private readonly WintabPacket[] _at;
-            private int _index = 0;
-            private readonly uint _count;
-            private readonly float _maxPressure;
-            private (float, float, float)? _current;
-            private bool _isDone;
-            private bool _isStarted;
-        }
-        #endif
-
         readonly GraphicsDeviceManager _graphics;
         CameraD _camera = null!;
         ShapeBatch _sb = null!;
@@ -2234,7 +2108,6 @@ namespace GameProject {
                 ),
                 new MouseCondition(MouseButton.LeftButton)
             );
-        #if BROWSER
         ICondition _thicknessMods =
             new AllCondition(
                 new AnyCondition(
@@ -2246,7 +2119,6 @@ namespace GameProject {
                     new KeyboardCondition(Keys.RightShift)
                 )
             );
-        #endif
         ICondition _dragZoom =
             new AllCondition(
                 new AnyCondition(
@@ -2525,24 +2397,14 @@ namespace GameProject {
 
         readonly FPSCounter _fps = new();
 
-        #if SDLWINDOWS
-        CWintabContext _logContext = null!;
-        CWintabData _data = null!;
-        #elif SDLLINUX
-        XInput2Tablet _xiTablet = null!;
-        #elif BROWSER
+        #if BROWSER
         /// <summary>Pen source the browser host installs before the game is built.</summary>
-        public static PointerTablet? Pen;
+        public static ITablet? Pen;
         #endif
-        #if TABLET
+        ITablet? _tablet;
         bool _tabletIsValid = false;
         Vector2D _lastTablet = Vector2D.Zero;
         float _lastPressure = 0f;
-        #endif
-        #if BROWSER
-        Vector2 _penScreen = Vector2.Zero;
-        bool _penContact = false;
-        #endif
         bool _thicknessHeld = false;
         bool _thicknessHeldLast = false;
 

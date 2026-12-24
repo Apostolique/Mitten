@@ -15,17 +15,6 @@
     <RuntimeIdentifiers>win-x64;linux-x64;osx-x64;osx-arm64</RuntimeIdentifiers>
     <NoBeautyFlag>True</NoBeautyFlag>
     <BeautyExcludes>SDL2*;libSDL2*;sdl2*;soft_oal*;openal*;MonoGame.Framework*</BeautyExcludes>
-
-    <IsWindows Condition="'$([System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform($([System.Runtime.InteropServices.OSPlatform]::Windows)))' == 'true' And '$(_IsPublishing)' != 'true'">true</IsWindows>
-    <IsLinux Condition="'$([System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform($([System.Runtime.InteropServices.OSPlatform]::Linux)))' == 'true' And '$(_IsPublishing)' != 'true'">true</IsLinux>
-  </PropertyGroup>
-
-  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'win-x64' Or '$(IsWindows)'=='true'">
-    <DefineConstants>$(DefineConstants);SDLWINDOWS</DefineConstants>
-  </PropertyGroup>
-
-  <PropertyGroup Condition="('$(RuntimeIdentifier)' == 'linux-x64' And '$(IsWindows)'!='true') Or '$(IsLinux)'=='true'">
-    <DefineConstants>$(DefineConstants);SDLLINUX</DefineConstants>
   </PropertyGroup>
 
   <!-- A .app bundle hides its own contents, so there's nothing to tidy away on
@@ -42,11 +31,11 @@
   </Target>
 
   <ItemGroup>
-    <PackageReference Include="Apos.WintabDN" Version="0.0.1" />
     <PackageReference Include="MonoGame.Content.Builder.Task" Version="3.8.6.1" />
     <PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.6.1" />
     <PackageReference Include="Apos.Input" Version="3.2.2" />
     <PackageReference Include="Apos.Shapes" Version="0.11.1" />
+    <PackageReference Include="Apos.Tablet" Version="0.1.0" />
     <PackageReference Include="Apos.Tweens" Version="0.3.0" />
     <PackageReference Include="nulastudio.NetCoreBeauty" Version="1.2.9.5" />
   </ItemGroup>

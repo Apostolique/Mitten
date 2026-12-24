@@ -29,23 +29,6 @@ namespace GameProject {
         /// <summary>Hands the page what to call when it wants the drawing written out.</summary>
         [JSImport("globalThis.mittenOnSave")]
         public static partial void OnSave([JSMarshalAs<JSType.Function>] Action save);
-
-        [JSImport("globalThis.mittenPenSeen")]
-        public static partial bool PenSeen();
-
-        [JSImport("globalThis.mittenPenOwnsCursor")]
-        public static partial bool PenOwnsCursor();
-
-        /// <summary>The pen's x, y and pressure.</summary>
-        [JSImport("globalThis.mittenPenState")]
-        [return: JSMarshalAs<JSType.Array<JSType.Number>>]
-        public static partial double[] PenState();
-
-        /// <summary>Every pen point queued since the last call, as flat (x, y, pressure)
-        /// triples.</summary>
-        [JSImport("globalThis.mittenDrainPen")]
-        [return: JSMarshalAs<JSType.Array<JSType.Number>>]
-        public static partial double[] DrainPen();
     }
 }
 #endif

@@ -236,142 +236,6 @@
         // pixels and scales its view by this.
         globalThis.mittenUiScale = function () { return window.devicePixelRatio || 1; };
 
-        // Pen pressure. The mouse and touch input MonoGame reads carry no pressure, so the
-        // pen's points are collected here and the game drains them once a frame, the same way
-        // it drains Wintab packets on Windows.
-        //
-        // Pen only. A mouse reports 0.5 while it is down and a finger around 1, and letting
-        // those through here would draw every mouse stroke at half thickness. They keep going
-        // through MonoGame's own mouse and touch input.
-        //
-        // A pointer moves faster than a frame does, so `getCoalescedEvents` is what keeps the
-        // points the browser dropped between frames. Without it a fast stroke comes out as a
-        // handful of long straight segments.
-        var mittenPenQueue = [];
-        var mittenSawPen = false;
-        var mittenPenDown = false;
-
-        // Which device the brush follows. A pen leaving proximity hands the system cursor back
-        // to the mouse, and the browser reports that as a `pointermove` at wherever the mouse
-        // has been parked all along. That is indistinguishable from the player reaching for the
-        // mouse except in one way: the position hasn't changed. So only a mouse that moved
-        // somewhere new takes the brush back.
-        var mittenPenOwns = false;
-        var mittenMouseAt = '';
-        var mittenPenX = 0, mittenPenY = 0, mittenPenPressure = 0;
-
-        window.addEventListener('pointermove', function (e)
-        {
-            if (e.pointerType !== 'mouse') return;
-
-            var at = e.clientX + ',' + e.clientY;
-            if (mittenMouseAt !== '' && at !== mittenMouseAt) mittenPenOwns = false;
-            mittenMouseAt = at;
-        }, true);
-
-        globalThis.mittenPenOwnsCursor = function () { return mittenPenOwns; };
-
-        // A pen contact reaches the page three times over: as the pointer events above, as
-        // compatibility mouse events, and as a `touchstart` that Windows Ink raises even where
-        // `maxTouchPoints` is 0. MonoGame feeds the last two into its mouse and touch state,
-        // and `_draw` takes either as a press, so whichever one wins the frame sends the stroke
-        // down the mouse path at one width.
-        //
-        // Canceling `pointerdown` drops the mouse stream. Touch needs the events swallowed
-        // outright, and `pointerdown` always arrives before `touchstart`, so the flag is set by
-        // the time the first one lands. Capture on `window`, which runs ahead of the listeners
-        // on the canvas. A finger held down while the pen draws goes with them, which is the
-        // palm rejection a drawing app wants anyway.
-        var mittenTouchFromPen = false;
-
-        function mittenSwallowTouch(e)
-        {
-            // Decided once, at `touchstart`, and held for the rest of the sequence. The pen's
-            // `pointerup` lands before its `touchend`, so a per-event check would clear the
-            // flag with the sequence still going and hand MonoGame the tail of it.
-            if (e.type === 'touchstart' && mittenPenDown) mittenTouchFromPen = true;
-            if (!mittenTouchFromPen) return;
-
-            e.preventDefault();
-            e.stopImmediatePropagation();
-
-            if (e.touches.length === 0) mittenTouchFromPen = false;
-        }
-
-        ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(function (t)
-        {
-            window.addEventListener(t, mittenSwallowTouch, { capture: true, passive: false });
-        });
-
-        function mittenPen(e)
-        {
-            if (e.pointerType !== 'pen') return;
-            mittenSawPen = true;
-            mittenPenOwns = true;
-
-            var points = (e.type === 'pointermove' && e.getCoalescedEvents)
-                ? e.getCoalescedEvents() : [e];
-            var lifted = e.type === 'pointerup' || e.type === 'pointercancel';
-
-            // Relative to the canvas, since that is what the game's coordinates start from.
-            // The canvas itself rather than `e.target`, which is only the same element while
-            // the contact lands inside it.
-            var canvas = document.getElementById('canvas');
-
-            if (e.type === 'pointerdown')
-            {
-                mittenPenDown = true;
-                e.preventDefault();
-                // The focus and activation a `mousedown` would have brought, since a pen-only
-                // player now sends nothing else.
-                canvas.focus({ preventScroll: true });
-                mittenEnsureActive(false);
-            }
-            else if (lifted)
-            {
-                mittenPenDown = false;
-            }
-
-            var box = canvas.getBoundingClientRect();
-
-            for (var i = 0; i < points.length; i++)
-            {
-                var p = points[i];
-                mittenPenQueue.push(p.clientX - box.left, p.clientY - box.top, lifted ? 0 : p.pressure);
-            }
-
-            mittenPenX = e.clientX - box.left;
-            mittenPenY = e.clientY - box.top;
-            mittenPenPressure = lifted ? 0 : e.pressure;
-        }
-
-        // On the window and in the capture phase: a pen that lands a pixel outside the canvas
-        // is still drawing, and the flag has to be set before the touch listeners above run.
-        window.addEventListener('pointerdown', mittenPen, true);
-        window.addEventListener('pointermove', mittenPen, true);
-        window.addEventListener('pointerup', mittenPen, true);
-        window.addEventListener('pointercancel', mittenPen, true);
-        window.addEventListener('lostpointercapture', function (e)
-        {
-            if (e.pointerType === 'pen') mittenPenDown = false;
-        }, true);
-
-        globalThis.mittenPenSeen = function () { return mittenSawPen; };
-
-        // Where the pen is now, kept apart from the queue so a frame that is sizing the brush
-        // or picking a color can read it without eating the points a stroke is built from.
-        globalThis.mittenPenState = function ()
-        {
-            return [mittenPenX, mittenPenY, mittenPenPressure];
-        };
-
-        globalThis.mittenDrainPen = function ()
-        {
-            var out = mittenPenQueue;
-            mittenPenQueue = [];
-            return out;
-        };
-
         // The host drives `Game.IsActive` off the window's focus and blur events and the page's
         // visibility, and Apos.Input gates every condition on it, so an inactive game can't
         // report a press. The pointer position isn't gated, which is why this shows up as a
@@ -417,6 +281,11 @@
         // Entering or leaving fullscreen moves focus without telling the frame about it.
         document.addEventListener('fullscreenchange', mittenEnsureActiveLater);
         document.addEventListener('webkitfullscreenchange', mittenEnsureActiveLater);
+        // A pen's own mouse and touch events are canceled, so neither of the two below hears it.
+        window.addEventListener('pointerdown', function (e)
+        {
+            if (e.pointerType === 'pen') mittenEnsureActive(false);
+        }, true);
         // Capture, so the game is active before the canvas's own handler queues the contact.
         // Not forced, so an ordinary stroke doesn't raise an activation every time.
         window.addEventListener('touchstart', function () { mittenEnsureActive(false); }, true);
