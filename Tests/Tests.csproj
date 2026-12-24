@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>GameProject.Tests</RootNamespace>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.6.1" />
+  </ItemGroup>
+
+  <!-- Only the files that run without a window. -->
+  <ItemGroup>
+    <Compile Include="../Game/Drawing.cs;../Game/DrawingData.cs;../Game/EditOp.cs;../Game/Frame.cs;../Game/Line.cs;../Game/MathD.cs;../Game/Store.cs;../Game/TWColor.cs;../Game/Spatial/AABBTreeD.cs">
+      <Link>Game/%(Filename)%(Extension)</Link>
+    </Compile>
+  </ItemGroup>
+
+</Project>

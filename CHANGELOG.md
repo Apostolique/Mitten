@@ -6,7 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
-- Nothing yet!
+### Added
+
+- The drawing saves itself every 30 seconds while there are changes to save.
+
+### Changed
+
+- The browser version draws about 4 times faster. The download is ~2 MB bigger.
+- Mitten uses a lot less CPU while nothing on the canvas is changing.
+- In the browser, the drawing is only saved when it changed.
+- The desktop versions run on .NET 10.
+
+### Fixed
+
+- Undoing or redoing while a pen stroke is in progress no longer crashes.
+- A save that gets interrupted no longer leaves a broken Drawing.json behind.
+- Letting go of the mouse while holding Alt no longer leaves the stroke stuck to the cursor.
+- In the browser, a save that fails is tried again.
 
 ## [3.6.0] - 2026-12-20
 

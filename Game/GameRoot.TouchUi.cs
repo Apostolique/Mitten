@@ -595,10 +595,10 @@ namespace GameProject {
         private void DrawTouchIcon(TouchButton b, Vector2 c, float r, Color face) {
             switch (b) {
                 case TouchButton.Undo:
-                    DrawHistoryIcon(c, r, false, _undoOps.Count > 0 ? IconTint : IconOff);
+                    DrawHistoryIcon(c, r, false, _drawing.CanUndo ? IconTint : IconOff);
                     break;
                 case TouchButton.Redo:
-                    DrawHistoryIcon(c, r, true, _redoOps.Count > 0 ? IconTint : IconOff);
+                    DrawHistoryIcon(c, r, true, _drawing.CanRedo ? IconTint : IconOff);
                     break;
                 case TouchButton.Erase:
                     DrawEraserIcon(c, r, IconTint, face);

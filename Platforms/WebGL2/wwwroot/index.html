@@ -145,6 +145,7 @@
                 var keys = await mittenReq(store.getAllKeys());
                 var values = await mittenReq(store.getAll());
                 for (var i = 0; i < keys.length; i++) mittenFiles[keys[i]] = values[i];
+                db.close();
             }
             catch (e)
             {
@@ -178,19 +179,40 @@
             }
 
             mittenFiles[name] = text;
+            mittenStore(name);
+        };
+
+        // The game only writes when the drawing changed, so a write that fails has to be tried
+        // again from here. It takes whatever is newest by then.
+        var mittenRetry = {};
+
+        function mittenStore(name)
+        {
+            clearTimeout(mittenRetry[name]);
             mittenOpen()
                 .then(function (db)
                 {
-                    var tx = db.transaction(MITTEN_STORE, 'readwrite');
-                    tx.objectStore(MITTEN_STORE).put(text, name);
+                    return new Promise(function (resolve, reject)
+                    {
+                        var tx = db.transaction(MITTEN_STORE, 'readwrite');
+                        tx.oncomplete = resolve;
+                        tx.onabort = function () { reject(tx.error); };
+                        tx.objectStore(MITTEN_STORE).put(mittenFiles[name], name);
+                    }).finally(function () { db.close(); });
                 })
-                .catch(function (e) { console.error('mitten: could not save the drawing', e); });
-        };
+                .catch(function (e)
+                {
+                    console.error('mitten: could not save the drawing', e);
+                    clearTimeout(mittenRetry[name]);
+                    mittenRetry[name] = setTimeout(function () { mittenStore(name); }, 30000);
+                });
+        }
 
-        // Nothing in a browser corresponds to quitting a game, so the drawing is written on a
-        // timer and again as the page goes away. `visibilitychange` is the one that does the
-        // work: switching tabs or apps fires it early enough for the write to land, while
-        // `pagehide` can arrive too late for IndexedDB to commit and is only a backstop.
+        // Nothing in a browser corresponds to quitting a game, so on top of the game's own
+        // autosave the drawing is written as the page goes away. `visibilitychange` is the one
+        // that does the work: switching tabs or apps fires it early enough for the write to
+        // land, while `pagehide` can arrive too late for IndexedDB to commit and is only a
+        // backstop.
         var mittenSave = null;
 
         globalThis.mittenOnSave = function (save) { mittenSave = save; };
@@ -207,7 +229,6 @@
             if (document.visibilityState === 'hidden') mittenSaveNow();
         });
         window.addEventListener('pagehide', mittenSaveNow);
-        setInterval(mittenSaveNow, 30000);
 
         // The host sizes the canvas's backing store in device pixels while the element stays
         // sized in CSS pixels, so strokes render at the screen's real resolution instead of

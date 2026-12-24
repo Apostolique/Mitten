@@ -21,10 +21,9 @@ jobs:
     - name: Setup .NET Core
       uses: actions/setup-dotnet@v4
       with:
-        # The desktop builds target net9.0; the web build targets net10.0.
-        dotnet-version: |
-          9.0.x
-          10.0.x
+        dotnet-version: '10.0.x'
+    - name: Test
+      run: dotnet test Tests
     # The web build compiles MonoGame's native runtime into its WebAssembly module. The
     # runner image can carry a newer SDK than the project targets, and the workload's name
     # depends on that pairing, so the project says what it needs.
@@ -41,7 +40,7 @@ jobs:
     - name: Build Web
       run: dotnet publish ${{ env.WEB_PATH }} -c Release --output artifacts/web -p:Version=${{ env.TAGVERSION }}
     - name: Publish Windows build to itch.io
-      uses: yeslayla/butler-publish-itchio-action@master
+      uses: yeslayla/butler-publish-itchio-action@483157ebeeeb440e2fdc9f162f3fcfc27028c0ef # v1.2.0
       env:
         BUTLER_CREDENTIALS: ${{ secrets.BUTLER_API_KEY }}
         CHANNEL: windows
@@ -50,7 +49,7 @@ jobs:
         PACKAGE: artifacts/windows
         VERSION: ${{ env.TAGVERSION }}
     - name: Publish Linux build to itch.io
-      uses: yeslayla/butler-publish-itchio-action@master
+      uses: yeslayla/butler-publish-itchio-action@483157ebeeeb440e2fdc9f162f3fcfc27028c0ef # v1.2.0
       env:
         BUTLER_CREDENTIALS: ${{ secrets.BUTLER_API_KEY }}
         CHANNEL: linux
@@ -62,7 +61,7 @@ jobs:
     # html, and it serves the index.html sitting at the root of the package, so
     # what goes up is the contents of wwwroot and nothing above it.
     - name: Publish Web build to itch.io
-      uses: yeslayla/butler-publish-itchio-action@master
+      uses: yeslayla/butler-publish-itchio-action@483157ebeeeb440e2fdc9f162f3fcfc27028c0ef # v1.2.0
       env:
         BUTLER_CREDENTIALS: ${{ secrets.BUTLER_API_KEY }}
         CHANNEL: html5
@@ -82,7 +81,7 @@ jobs:
     - name: Setup .NET Core
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: '9.0.x'
+        dotnet-version: '10.0.x'
     - name: Get version from tag
       run: |
         TAGVERSION=$(git describe --tags --abbrev=0)
@@ -118,7 +117,7 @@ jobs:
         mkdir -p artifacts/osx
         tar -xzf osx.tar.gz -C artifacts/osx
     - name: Publish OSX build to itch.io
-      uses: yeslayla/butler-publish-itchio-action@master
+      uses: yeslayla/butler-publish-itchio-action@483157ebeeeb440e2fdc9f162f3fcfc27028c0ef # v1.2.0
       env:
         BUTLER_CREDENTIALS: ${{ secrets.BUTLER_API_KEY }}
         CHANNEL: osx

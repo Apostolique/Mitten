@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 #if !BROWSER
 using System.IO;
+using System.Text;
 #endif
 
 namespace GameProject {
@@ -26,6 +27,12 @@ namespace GameProject {
         public static Action<string, string>? Write;
 
         public static void Save<T>(string name, T value, JsonTypeInfo<T> info) {
+#if !BROWSER
+            if (Write == null) {
+                WriteFile(name, stream => JsonSerializer.Serialize(stream, value, info));
+                return;
+            }
+#endif
             WriteText(name, JsonSerializer.Serialize(value, info));
         }
 
@@ -67,9 +74,22 @@ namespace GameProject {
                 return;
             }
 #if !BROWSER
-            File.WriteAllText(GetPath(name), text);
+            WriteFile(name, stream => stream.Write(Encoding.UTF8.GetBytes(text)));
 #endif
         }
+
+#if !BROWSER
+        // Writes next to the file and swaps it in, so stopping halfway leaves the old one.
+        static void WriteFile(string name, Action<Stream> write) {
+            string path = GetPath(name);
+            string temp = path + ".tmp";
+            using (FileStream stream = File.Create(temp)) {
+                write(stream);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: true);
+        }
+#endif
 
         static bool Exists(string name) {
             if (Read != null) return Read(name) != null;

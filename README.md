@@ -89,8 +89,9 @@ storage under a `mitten/` prefix. The drawing goes to IndexedDB and the rest to
 localStorage, which caps out around 5 MB and is shared with every other html5 game on
 itch.io. Clearing site data for the page clears the drawing with it.
 
-Nothing in a browser corresponds to quitting, so the drawing is written every 30 seconds and
-again whenever the page is hidden, rather than on the way out.
+The drawing is saved every 30 seconds while there are changes to save, and again on the way
+out. Nothing in a browser corresponds to quitting, so there it's saved whenever the page is
+hidden instead.
 
 ## Restore
 

@@ -50,6 +50,13 @@ namespace GameProject {
     }
 
     public static class MathD {
+        /// <summary>Division that rounds down, so the remainder is never negative.</summary>
+        public static (long Q, long R) FloorDivMod(long v, long k) {
+            long q = Math.DivRem(v, k, out long r);
+            if (r < 0) { q--; r += k; }
+            return (q, r);
+        }
+
         /// <summary>
         /// Distance between the closest points of two segments (Ericson, Real-Time
         /// Collision Detection §5.1.9). Handles degenerate (point) segments. Two

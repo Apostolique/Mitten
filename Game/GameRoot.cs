@@ -18,6 +18,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.IO;
 using System.Collections;
+using System.Threading.Tasks;
 
 #if SDLWINDOWS
 using Apos.WintabDN;
@@ -72,7 +73,13 @@ namespace GameProject {
         protected override void Initialize() {
             Window.AllowUserResizing = true;
 
+            #if BROWSER
+            // The browser paces the frames. A fixed step would spin on the page's only thread
+            // until the next one is due.
+            IsFixedTimeStep = false;
+            #else
             IsFixedTimeStep = _settings.IsFixedTimeStep;
+            #endif
             _graphics.SynchronizeWithVerticalRetrace = _settings.IsVSync;
 
             _settings.IsFullscreen = _settings.IsFullscreen || _settings.IsBorderless;
@@ -135,11 +142,8 @@ namespace GameProject {
                 _font = new ShapeFont(ttf);
             }
 
-            _lines = [];
-            _strokes = [];
+            _drawing = new Drawing();
             _anchor = new Frame();
-            _undoOps = [];
-            _redoOps = [];
             _savedCams = [];
             _savedRadii = [];
 
@@ -149,6 +153,7 @@ namespace GameProject {
             LoadPalette();
 
             LoadDrawing();
+            _savedState = CurrentSaveState();
         }
 
         protected override void UnloadContent() {
@@ -160,7 +165,7 @@ namespace GameProject {
             _xiTablet?.Dispose();
             #endif
 
-            SaveDrawing();
+            SaveOnExit();
             // SavePalette(); // Not required unless we code a palette creation UI.
 
             #if !BROWSER
@@ -178,15 +183,15 @@ namespace GameProject {
         /// <summary>Writes the drawing and the settings out.</summary>
         /// <remarks>
         /// A browser tab closing runs no shutdown the game can hook, so `UnloadContent` never
-        /// arrives and the page calls this instead, on a timer and on its way out.
+        /// arrives and the page calls this on its way out instead.
         ///
-        /// The page can ask before `LoadContent` has run, when a tab is hidden while it loads.
-        /// Saving then would write an empty canvas over the stored drawing, so it waits for one
-        /// to exist.
+        /// The page can ask before `LoadContent` has finished, when a tab is hidden while it
+        /// loads. Saving then would write an empty canvas over the stored drawing, so it waits
+        /// for one to exist.
         /// </remarks>
         public void SaveNow() {
-            if (_lines is null) return;
-            SaveDrawing();
+            if (_drawing is null) return;
+            SaveOnExit();
             Store.Save(Store.SettingsFile, _settings, SettingsContext.Default.Settings);
         }
         #endif
@@ -252,13 +257,20 @@ namespace GameProject {
 
             UpdateTouchUi();
 
+            #if TABLET
+            // Unplugging a tablet mid stroke means its lift never arrives.
+            if (_isTabletDrawing && !_tabletIsValid) FinishStroke();
+            #endif
+
             if (_pickColor.Held()) {
+                FinishStroke();
                 if (_pickBackground.Held()) {
                     _bgColor = _cp.ColorAt(Vector2.Zero, ViewSize, Pointer.Position);
                 } else {
                     _color = _cp.ColorAt(Vector2.Zero, ViewSize, Pointer.Position);
                 }
             } else if (_touchPick != TouchPick.None) {
+                FinishStroke();
                 UpdateTouchPicker();
             } else {
                 UpdateCamera();
@@ -268,6 +280,7 @@ namespace GameProject {
                         UpdateSelect();
                     }
                 } else if (!_isMouseDrawing && _thicknessHeld) {
+                    FinishStroke();
                     if (thicknessPressed) {
                         _radiusStart = _radius;
                         _thicknessStart = PointerScreen;
@@ -291,7 +304,7 @@ namespace GameProject {
                 }
             }
 
-            if (!_isMouseDrawing && _selGesture == SelGesture.None) {
+            if (!_isMouseDrawing && !_isTabletDrawing && _selGesture == SelGesture.None) {
                 if (_toggleEraser.Pressed()) {
                     SetTool(Tool.Erase);
                 }
@@ -333,6 +346,7 @@ namespace GameProject {
             for (int i = 0; i < 9; i++) {
                 if (_saveRadius[i].Pressed()) {
                     _savedRadii[(i + 1).ToString()] = _radius;
+                    _slotRevision++;
                 }
                 if (_loadRadius[i].Pressed() && _savedRadii.TryGetValue((i + 1).ToString(), out float r)) {
                     _radius = r;
@@ -406,12 +420,16 @@ namespace GameProject {
             }
             #endif
 
+            UpdateAutosave();
+            SkipIdleDraw();
+
             InputHelper.UpdateCleanup();
             base.Update(gameTime);
         }
 
         protected override void Draw(GameTime gameTime) {
             _fps.Draw(gameTime);
+            _drawnMs = TweenHelper.TotalMS;
             GraphicsDevice.Clear(_bgColor);
 
             _sb.Begin(_camera.View * UiMatrix);
@@ -566,7 +584,7 @@ namespace GameProject {
             if (_showDebug) {
                 _sb.Begin(UiMatrix);
                 _sb.DrawString(_font, $"fps: {_fps.FramesPerSecond} - Dropped Frames: {_fps.DroppedFrames} - Draw ms: {_fps.TimePerFrame} - Update ms: {_fps.TimePerUpdate}", new Vector2(10, 10), 24f, TWColor.White);
-                _sb.DrawString(_font, $"In view: {inView} -- Total: {_lines.Count} -- {_camera.ScreenToWorldScale()}", new Vector2(10, view.Y - 24), 24f, TWColor.White);
+                _sb.DrawString(_font, $"In view: {inView} -- Total: {_drawing.LineCount} -- {_camera.ScreenToWorldScale()}", new Vector2(10, view.Y - 24), 24f, TWColor.White);
                 _sb.DrawString(_font, _usePaths ? $"Paths: {_pathCount}" : "Paths: off", new Vector2(10, 34), 24f, TWColor.White);
                 _sb.DrawString(_font, $"Level: {_anchor.Level} -- Cell: ({_anchor.Index.X}, {_anchor.Index.Y}) -- Coverage: {_coverage.Count}", new Vector2(10, view.Y - 48), 24f, TWColor.White);
                 _sb.End();
@@ -694,6 +712,17 @@ namespace GameProject {
                 CreateLine(_start, _end, _radius * _camera.ScreenToWorldScale());
                 CommitPending();
             }
+            // The release can land on a frame that never gets here.
+            if (_isMouseDrawing && !_draw.Held()) FinishStroke();
+        }
+
+        /// <summary>Ends the stroke in progress where it is, for when something else takes over
+        /// the input and its lift won't be seen.</summary>
+        private void FinishStroke() {
+            if (!_isMouseDrawing && !_isTabletDrawing) return;
+            _isMouseDrawing = false;
+            _isTabletDrawing = false;
+            CommitPending();
         }
 
         private void UpdateCamera() {
@@ -1066,8 +1095,8 @@ namespace GameProject {
                 if (f.Parent == null) break;
                 if (height >= MaxWalkHeight && DeepInside(_camera.ViewRectIn(new Vector2D(ix + fx, iy + fy), ppu))) break;
 
-                (long qx, long rx) = FloorDivMod(ix, Frame.CellCount);
-                (long qy, long ry) = FloorDivMod(iy, Frame.CellCount);
+                (long qx, long rx) = MathD.FloorDivMod(ix, Frame.CellCount);
+                (long qy, long ry) = MathD.FloorDivMod(iy, Frame.CellCount);
                 _walkUp.Add((rx, ry, fx, fy));
                 fx = (rx + fx) / Frame.K;
                 fy = (ry + fy) / Frame.K;
@@ -1091,11 +1120,6 @@ namespace GameProject {
             return r.X >= 2.0 && r.Y >= 2.0 && r.Right < Frame.K - 2.0 && r.Bottom < Frame.K - 2.0;
         }
 
-        private static (long Q, long R) FloorDivMod(long v, long k) {
-            long q = Math.DivRem(v, k, out long r);
-            if (r < 0) { q--; r += k; }
-            return (q, r);
-        }
 
         /// <summary>
         /// The camera's sub-cell digits for descending one level from a frame at the
@@ -1317,8 +1341,8 @@ namespace GameProject {
                 if (f.Parent == null) break;
                 if (height >= MaxWalkHeight && DeepInside(new RectangleD(ix + fx + px, iy + fy + py, pw, ph))) break;
 
-                (long qx, long rx) = FloorDivMod(ix, Frame.CellCount);
-                (long qy, long ry) = FloorDivMod(iy, Frame.CellCount);
+                (long qx, long rx) = MathD.FloorDivMod(ix, Frame.CellCount);
+                (long qy, long ry) = MathD.FloorDivMod(iy, Frame.CellCount);
                 _walkUp.Add((rx, ry, fx, fy));
                 fx = (rx + fx) / Frame.K;
                 fy = (ry + fy) / Frame.K;
@@ -1471,66 +1495,6 @@ namespace GameProject {
             _pinchStartExp += delta;
         }
 
-        /// <summary>
-        /// Finds the right frame for a stroke given camera-frame coordinates: promotes
-        /// it up while it is too big for one cell, then re-homes it so its center lies
-        /// inside its frame's cell. Keeps per-frame overhang bounded to one cell width,
-        /// which is what CollectFrame's one-cell margin relies on.
-        /// </summary>
-        private (Frame Node, Vector2D A, Vector2D B, double Radius) NormalizeAnchor(Frame f, Vector2D a, Vector2D b, double radius) {
-            while (Math.Max(Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y)) + radius * 2.0 > Frame.K) {
-                Frame parent = f.EnsureParent();
-                Vector2D idx = f.IndexOffset;
-                a = a / Frame.K + idx;
-                b = b / Frame.K + idx;
-                radius /= Frame.K;
-                f = parent;
-            }
-
-            Vector2D center = (a + b) / 2.0;
-            long cx = (long)Math.Floor(center.X);
-            long cy = (long)Math.Floor(center.Y);
-            if (cx >= 0 && cx < Frame.CellCount && cy >= 0 && cy < Frame.CellCount) {
-                return (f, a, b, radius);
-            }
-
-            // Re-home to the frame at this level whose span contains the center.
-            // Same-level frames tile space with period K, so that frame's origin sits
-            // exactly K * (qx, qy) away and the coordinates shift in one exact step.
-            // (Walking a and b up the tree and back in doubles instead absorbed their
-            // sub-cell bits into the ancestors' cell indices — at high zoom that
-            // snapped strokes drawn across nested cell corners onto a coarse grid or
-            // collapsed them onto the corner itself.)
-            (long qx, _) = FloorDivMod(cx, Frame.CellCount);
-            (long qy, _) = FloorDivMod(cy, Frame.CellCount);
-            Vector2D shift = new(qx * Frame.K, qy * Frame.K);
-            a -= shift;
-            b -= shift;
-
-            // Find that frame with exact integer cell arithmetic: carry the center's
-            // cell up until an ancestor's span contains it, then descend along the
-            // remainders.
-            _rehomePath.Clear();
-            Frame above = f.EnsureParent();
-            long cellX = f.Index.X + qx;
-            long cellY = f.Index.Y + qy;
-            f = above;
-            while (cellX < 0 || cellX >= Frame.CellCount || cellY < 0 || cellY >= Frame.CellCount) {
-                (long ux, long rx) = FloorDivMod(cellX, Frame.CellCount);
-                (long uy, long ry) = FloorDivMod(cellY, Frame.CellCount);
-                _rehomePath.Add((rx, ry));
-                above = f.EnsureParent();
-                cellX = f.Index.X + ux;
-                cellY = f.Index.Y + uy;
-                f = above;
-            }
-            f = f.GetOrCreateChild((cellX, cellY));
-            for (int i = _rehomePath.Count - 1; i >= 0; i--) {
-                f = f.GetOrCreateChild(_rehomePath[i]);
-            }
-
-            return (f, a, b, radius);
-        }
         private void SaveCam(string key) {
             _savedCams[key] = new SavedCamD {
                 Node = _anchor,
@@ -1538,6 +1502,7 @@ namespace GameProject {
                 Exp = ScaleToExp(_camera.Scale),
                 Rotation = _camera.Rotation
             };
+            _slotRevision++;
         }
         private void LoadCam(string key) {
             if (_savedCams.TryGetValue(key, out SavedCamD? cam)) {
@@ -1547,6 +1512,7 @@ namespace GameProject {
                     Exp = _exp.B,
                     Rotation = (float)_rotation.B
                 };
+                _slotRevision++;
 
                 if (TryTransformCam(cam, out Vector2D xy, out double exp)) {
                     _flightCam = null;
@@ -1740,11 +1706,7 @@ namespace GameProject {
         private void TeleportCam(SavedCamD cam) {
             _flightCam = null;
             // Gesture and stroke state is meaningless across an instant frame switch.
-            if (_isMouseDrawing || _isTabletDrawing) {
-                _isMouseDrawing = false;
-                _isTabletDrawing = false;
-                CommitPending();
-            }
+            FinishStroke();
             _selGesture = SelGesture.None;
             ClearSelection();
             // Temp segments are in old-anchor units and short-lived: an instant hop
@@ -1814,327 +1776,135 @@ namespace GameProject {
             // since moves and scales are proportional, an eraser mark selected along
             // with what it covers stays in sync with it.
             var c = _tool == Tool.Erase ? TWColor.Transparent : _color;
-            var (f, na, nb, nr) = NormalizeAnchor(_anchor, a, b, radius);
-            Line l = new(_nextId++, na, nb, nr, c) { Node = f, StrokeId = _group.First };
-
-            AttachLine(l);
-            _group.Last = l.Id;
-            _hasPendingHistory = true;
+            _drawing.AddSegment(_anchor, a, b, radius, c);
         }
         private void CommitPending() {
             CommitTempStroke();
-            if (_hasPendingHistory) {
-                _undoOps.Push(new DrawOp { First = _group.First, Last = _group.Last });
-                _group = (_nextId, _nextId);
-                _redoOps.Clear();
-                _hasPendingHistory = false;
-            }
-        }
-        private void AttachLine(Line l) {
-            l.Leaf = l.Node.Tree.Add(l.AABB, l);
-            l.Node.BubbleAdd(l.AABB, l.Id, l.Color == TWColor.Transparent ? null : l.Color);
-            _lines.Add(l.Id, l);
-            RelinkRadiusA(l.Id);
-            RelinkRadiusA(l.Id + 1);
-            if (!_strokes.TryGetValue(l.StrokeId, out List<Line>? stroke)) {
-                stroke = [];
-                _strokes.Add(l.StrokeId, stroke);
-            }
-            stroke.Add(l);
-        }
-        /// <summary>
-        /// Refreshes the width a line starts at. A segment carries the width of its own end
-        /// only, so it starts at whatever the segment before it left there, and a line
-        /// arriving or leaving changes its own start and the next one's, nothing further.
-        /// Both sides get refreshed since a file loads its lines in no particular order.
-        /// </summary>
-        private void RelinkRadiusA(int id) {
-            if (!_lines.TryGetValue(id, out Line? l)) return;
-            l.RadiusA = _lines.TryGetValue(id - 1, out Line? prev)
-                && prev.StrokeId == l.StrokeId && prev.Node == l.Node
-                && prev.Color == l.Color && prev.B == l.A
-                ? prev.Radius
-                : l.Radius;
-        }
-        private void DetachLine(Line l) {
-            l.Node.Tree.Remove(l.Leaf);
-            l.Node.BubbleRemove();
-            _lines.Remove(l.Id);
-            RelinkRadiusA(l.Id + 1);
-            List<Line> stroke = _strokes[l.StrokeId];
-            stroke.Remove(l);
-            if (stroke.Count == 0) {
-                _strokes.Remove(l.StrokeId);
-            }
+            _drawing.Commit();
         }
         private void Undo() {
-            if (_undoOps.Count > 0) {
-                EditOp op = _undoOps.Pop();
-                RevertOp(op);
-                _redoOps.Push(op);
-                // Ops may delete or replace selected lines out from under the selection.
-                ClearSelection();
-                RebuildCoverage();
-            }
+            if (_drawing.Undo()) HistoryMoved();
         }
         private void Redo() {
-            if (_redoOps.Count > 0) {
-                EditOp op = _redoOps.Pop();
-                ApplyOp(op);
-                _undoOps.Push(op);
-                ClearSelection();
-                RebuildCoverage();
-            }
+            if (_drawing.Redo()) HistoryMoved();
         }
         private void UndoAll() {
-            while (_undoOps.Count > 0) {
-                EditOp op = _undoOps.Pop();
-                RevertOp(op);
-                _redoOps.Push(op);
-            }
-            ClearSelection();
-            RebuildCoverage();
+            while (_drawing.Undo()) { }
+            HistoryMoved();
         }
         private void RedoAll() {
-            while (_redoOps.Count > 0) {
-                EditOp op = _redoOps.Pop();
-                ApplyOp(op);
-                _undoOps.Push(op);
-            }
+            while (_drawing.Redo()) { }
+            HistoryMoved();
+        }
+        private void HistoryMoved() {
+            // Ops may delete or replace selected lines out from under the selection.
             ClearSelection();
             RebuildCoverage();
         }
-        private void RevertOp(EditOp op) {
-            switch (op) {
-                case DrawOp d:
-                    // Every id in the range is alive: any later op touching it was
-                    // already reverted (LIFO), and only draws mint ids.
-                    d.Lines = new List<Line>(d.Last - d.First + 1);
-                    for (int i = d.First; i <= d.Last; i++) {
-                        Line l = _lines[i];
-                        DetachLine(l);
-                        d.Lines.Add(l);
-                    }
-                    _nextId = d.First;
-                    _group = (_nextId, _nextId);
-                    break;
-                case DeleteOp del:
-                    foreach (Line l in del.Lines) {
-                        AttachLine(l);
-                    }
-                    break;
-                case MoveOp m:
-                    RestoreSnapshots(m.Originals);
-                    break;
-                case ScaleOp s:
-                    RestoreSnapshots(s.Originals);
-                    break;
-            }
-        }
-        private void ApplyOp(EditOp op) {
-            switch (op) {
-                case DrawOp d:
-                    foreach (Line l in d.Lines!) {
-                        AttachLine(l);
-                    }
-                    d.Lines = null;
-                    _nextId = d.Last + 1;
-                    _group = (_nextId, _nextId);
-                    break;
-                case DeleteOp del:
-                    foreach (Line l in del.Lines) {
-                        DetachLine(l);
-                    }
-                    break;
-                case MoveOp m:
-                    ApplyMove(m);
-                    break;
-                case ScaleOp s:
-                    ApplyScale(s);
-                    break;
-            }
-        }
-        private void RestoreSnapshots(List<LineSnapshot> snapshots) {
-            foreach (LineSnapshot s in snapshots) {
-                Line l = s.Line;
-                DetachLine(l);
-                l.Node = s.Node;
-                l.A = s.A;
-                l.B = s.B;
-                l.Radius = s.Radius;
-                l.RecomputeAABB();
-                AttachLine(l);
-            }
-        }
-        private void ApplyMove(MoveOp m) {
-            foreach (LineSnapshot s in m.Originals) {
-                Line l = s.Line;
-                DetachLine(l);
-                // Unit ratios between levels are exact powers of two, so the delta
-                // converts exactly into each line's own frame. Recomputing from the
-                // snapshot (not the live state) makes redo bit-identical.
-                Vector2D delta = m.Delta * Math.ScaleB(1.0, 16 * (int)(s.Node.Level - m.Ref.Level));
-                var (f, a, b, r) = NormalizeAnchor(s.Node, s.A + delta, s.B + delta, s.Radius);
-                l.Node = f;
-                l.A = a;
-                l.B = b;
-                l.Radius = r;
-                l.RecomputeAABB();
-                AttachLine(l);
-            }
-        }
-        private void ApplyScale(ScaleOp op) {
-            foreach (LineSnapshot s in op.Originals) {
-                Line l = s.Line;
-                DetachLine(l);
-                Vector2D c = TransformPoint(op.Ref, s.Node, op.Center);
-                Vector2D a = c + (s.A - c) * op.Factor;
-                Vector2D b = c + (s.B - c) * op.Factor;
-                var (f, na, nb, nr) = NormalizeAnchor(s.Node, a, b, s.Radius * op.Factor);
-                l.Node = f;
-                l.A = na;
-                l.B = nb;
-                l.Radius = nr;
-                l.RecomputeAABB();
-                AttachLine(l);
-            }
-        }
-        /// <summary>
-        /// Expresses a point given in one frame's units in another frame's units:
-        /// raises it to the common ancestor, then descends the target's chain. Both
-        /// frames sit within a few levels of each other when editing (the content was
-        /// on screen), so the descent precision cap that limits TransformCam does not
-        /// bite here.
-        /// </summary>
-        private static Vector2D TransformPoint(Frame from, Frame to, Vector2D p) {
-            Frame b = from;
-            Frame a = to;
-            while (b.Level > a.Level) {
-                p = p / Frame.K + b.IndexOffset;
-                b = b.Parent!;
-            }
-            List<Frame> chain = [];
-            while (a.Level > b.Level) {
-                chain.Add(a);
-                a = a.Parent!;
-            }
-            while (a != b) {
-                chain.Add(a);
-                a = a.Parent!;
-                p = p / Frame.K + b.IndexOffset;
-                b = b.Parent!;
-            }
-            for (int i = chain.Count - 1; i >= 0; i--) {
-                p = (p - chain[i].IndexOffset) * Frame.K;
-            }
-            return p;
-        }
-        private void SaveDrawing() {
-            // Serialize the frame tree as a flat list, parents before children (nested
-            // JSON would hit System.Text.Json's depth limit long before deep zooms do).
-            Frame top = _anchor.TopRoot();
-            List<Frame> frames = [];
-            Dictionary<Frame, int> frameIds = [];
-            Stack<Frame> stack = [];
-            stack.Push(top);
-            while (stack.Count > 0) {
-                Frame f = stack.Pop();
-                frameIds[f] = frames.Count;
-                frames.Add(f);
-                foreach (Frame child in f.Children.Values) {
-                    stack.Push(child);
-                }
-            }
 
+        /// <summary>Everything the drawing file holds, reduced to what tells two moments
+        /// apart.</summary>
+        private record SaveState(
+            long Drawing, long Slots, Frame Anchor, Vector2D XY, double Scale, float Rotation,
+            Color Background, bool RadiiLinked, float DrawRadius, float EraseRadius);
+
+        private SaveState CurrentSaveState() => new(
+            _drawing.Revision, _slotRevision, _anchor, _camera.XY, _camera.Scale, _camera.Rotation,
+            _bgColor, _radiiLinked, _drawRadius, _eraseRadius);
+
+        private DrawingData ToDrawingData() {
             DrawingData dd = new() {
-                Version = 3,
-                NextId = _nextId,
                 BackgroundColor = new DrawingData.Color { R = _bgColor.R, G = _bgColor.G, B = _bgColor.B },
-                Nodes = frames.Select(f => new DrawingData.JsonNode {
-                    Id = frameIds[f],
-                    ParentId = f.Parent == null ? -1 : frameIds[f.Parent],
-                    I = f.Index.X,
-                    J = f.Index.Y,
-                    // By id so the output is canonical: the tree's enumeration order
-                    // depends on its insertion history, which undo/redo can shuffle.
-                    Lines = f.Tree.Select(ToJsonLine).OrderBy(l => l.Id).ToList()
-                }).ToList(),
-                UndoOps = _undoOps.Select(op => ToJsonOp(op, frameIds)).ToList(),
-                RedoOps = _redoOps.Select(op => ToJsonOp(op, frameIds)).ToList(),
-
-                Camera = ToJsonCam(frameIds, _anchor, _camera.XY, ScaleToExp(_camera.Scale), _camera.Rotation),
+                Camera = ToJsonCam(_anchor, _camera.XY, ScaleToExp(_camera.Scale), _camera.Rotation),
 
                 SavedCams = _savedCams.ToDictionary(
                     kv => kv.Key,
-                    kv => ToJsonCam(frameIds, kv.Value.Node, kv.Value.XY, kv.Value.Exp, kv.Value.Rotation)),
+                    kv => ToJsonCam(kv.Value.Node, kv.Value.XY, kv.Value.Exp, kv.Value.Rotation)),
 
                 RadiiLinked = _radiiLinked,
                 DrawRadius = _drawRadius,
                 EraseRadius = _eraseRadius,
                 SavedRadii = new Dictionary<string, float>(_savedRadii)
             };
+            _drawing.Save(dd, _anchor);
+            return dd;
+        }
 
+        /// <summary>
+        /// Saves without holding up the frame. The copy is taken here and written on another
+        /// thread, except in the browser, which only has the one.
+        /// </summary>
+        private void SaveDrawing() {
+            FinishSave();
+            DrawingData dd = ToDrawingData();
+            _savedState = CurrentSaveState();
+            _lastSaveMs = TweenHelper.TotalMS;
+            #if BROWSER
             Store.Save(Store.DrawingFile, dd, DrawingDataContext.Default.DrawingData);
+            #else
+            _saving = Task.Run(() => Store.Save(Store.DrawingFile, dd, DrawingDataContext.Default.DrawingData));
+            #endif
         }
-        private static DrawingData.JsonLine ToJsonLine(Line e) {
-            return new DrawingData.JsonLine {
-                Id = e.Id,
-                A = new DrawingData.XY { X = e.A.X, Y = e.A.Y },
-                B = new DrawingData.XY { X = e.B.X, Y = e.B.Y },
-                Radius = e.Radius,
-                Color = e.Color == TWColor.Transparent ? null : new DrawingData.Color { R = e.Color.R, G = e.Color.G, B = e.Color.B },
-                StrokeId = e.StrokeId
-            };
-        }
-        private static DrawingData.JsonLine ToJsonLine(Line e, Dictionary<Frame, int> frameIds) {
-            var line = ToJsonLine(e);
-            line.NodeId = frameIds[e.Node];
-            return line;
-        }
-        private static DrawingData.JsonOp ToJsonOp(EditOp op, Dictionary<Frame, int> frameIds) {
-            switch (op) {
-                case DrawOp d:
-                    return new DrawingData.JsonOp {
-                        Type = "draw",
-                        First = d.First,
-                        Last = d.Last,
-                        Lines = d.Lines?.Select(l => ToJsonLine(l, frameIds)).ToList()
-                    };
-                case DeleteOp del:
-                    return new DrawingData.JsonOp {
-                        Type = "delete",
-                        Lines = del.Lines.Select(l => ToJsonLine(l, frameIds)).ToList()
-                    };
-                case MoveOp m:
-                    return new DrawingData.JsonOp {
-                        Type = "move",
-                        RefId = frameIds[m.Ref],
-                        Delta = new DrawingData.XY { X = m.Delta.X, Y = m.Delta.Y },
-                        Originals = m.Originals.Select(s => ToJsonSnapshot(s, frameIds)).ToList()
-                    };
-                case ScaleOp s:
-                    return new DrawingData.JsonOp {
-                        Type = "scale",
-                        RefId = frameIds[s.Ref],
-                        Center = new DrawingData.XY { X = s.Center.X, Y = s.Center.Y },
-                        Factor = s.Factor,
-                        Originals = s.Originals.Select(o => ToJsonSnapshot(o, frameIds)).ToList()
-                    };
-                default:
-                    throw new InvalidOperationException($"Unknown op type: {op.GetType().Name}");
+        /// <summary>Waits for a save in progress. One that failed leaves the drawing marked as
+        /// unsaved, so the next autosave tries again.</summary>
+        private void FinishSave() {
+            if (_saving is null) return;
+            try {
+                _saving.Wait();
+            } catch (AggregateException ex) {
+                Console.WriteLine($"Saving failed: {ex.InnerException}");
+                _savedState = _saveFailed;
             }
+            _saving = null;
         }
-        private static DrawingData.JsonLine ToJsonSnapshot(LineSnapshot s, Dictionary<Frame, int> frameIds) {
-            return new DrawingData.JsonLine {
-                Id = s.Line.Id,
-                A = new DrawingData.XY { X = s.A.X, Y = s.A.Y },
-                B = new DrawingData.XY { X = s.B.X, Y = s.B.Y },
-                Radius = s.Radius,
-                Color = null,
-                NodeId = frameIds[s.Node]
-            };
+        private void SaveOnExit() {
+            // A drawing that never finished loading would overwrite the one on disk.
+            if (_savedState is null) return;
+            FinishSave();
+            if (CurrentSaveState() == _savedState) return;
+            Store.Save(Store.DrawingFile, ToDrawingData(), DrawingDataContext.Default.DrawingData);
+            _savedState = CurrentSaveState();
         }
-        private static DrawingData.Cam ToJsonCam(Dictionary<Frame, int> frameIds, Frame node, Vector2D xy, double exp, float rotation) {
+        private void UpdateAutosave() {
+            if (_saving is { IsCompleted: true }) FinishSave();
+            if (_saving is not null || TweenHelper.TotalMS - _lastSaveMs < AutosaveMs) return;
+            // Copying a big drawing can drop a frame, which shows the most mid gesture.
+            if (_isMouseDrawing || _isTabletDrawing || _selGesture != SelGesture.None || _pinching) return;
+            if (CurrentSaveState() == _savedState) return;
+            SaveDrawing();
+        }
+
+        /// <summary>
+        /// Skips drawing while nothing on screen can have changed. A frame still goes out every
+        /// so often, since a window system without a compositor doesn't keep what was drawn.
+        /// </summary>
+        private void SkipIdleDraw() {
+            double now = TweenHelper.TotalMS;
+            Vector2 view = ViewSize;
+            Vector2 pointer = PointerScreen;
+            bool busy = _showDebug
+                || _isMouseDrawing || _isTabletDrawing || _pinching
+                || _flightCam != null || _tempStrokes.Count > 0
+                || now < _xy.StartTime + _xy.Duration
+                || now < _exp.StartTime + _exp.Duration
+                || now < _rotation.StartTime + _rotation.Duration
+                || !_zoomSidebar.IsDone
+                || InputHelper.IsActive != InputHelper.OldIsActive
+                || InputHelper.NewMouse != InputHelper.OldMouse
+                || InputHelper.NewKeyboard != InputHelper.OldKeyboard
+                || InputHelper.NewKeyboard.GetPressedKeyCount() > 0
+                || InputHelper.NewTouch.Count > 0
+                || pointer != _lastPointer || view != _lastView;
+            _lastPointer = pointer;
+            _lastView = view;
+
+            if (busy) _busyMs = now;
+            if (now - _busyMs < IdleAfterMs || now - _drawnMs >= IdleRedrawMs) return;
+            SuppressDraw();
+            _fps.SkipDraw();
+        }
+
+        private static DrawingData.Cam ToJsonCam(Frame node, Vector2D xy, double exp, float rotation) {
             List<(long X, long Y)> pairs = [];
             Frame f = node;
             while (f.Parent != null) {
@@ -2157,8 +1927,6 @@ namespace GameProject {
         }
         private void LoadDrawing() {
             DrawingData dd = Store.Ensure(Store.DrawingFile, DrawingDataContext.Default.DrawingData);
-            _nextId = dd.NextId;
-            _group = (_nextId, _nextId);
             _bgColor = new Color(dd.BackgroundColor.R, dd.BackgroundColor.G, dd.BackgroundColor.B);
             _radiiLinked = dd.RadiiLinked;
             _drawRadius = dd.DrawRadius;
@@ -2167,138 +1935,21 @@ namespace GameProject {
                 _savedRadii[kv.Key] = kv.Value;
             }
 
-            if (dd.Version >= 3) {
-                LoadDrawingV3(dd);
-            } else if (dd.Version == 2) {
+            if (dd.Version == 2) {
                 BackupV2Drawing(dd);
-                MigrateGroups(dd, LoadDrawingV2(dd));
-            } else {
+            } else if (dd.Version < 2) {
                 BackupV1Drawing(dd);
-                MigrateGroups(dd, LoadDrawingV1(dd));
+            }
+            Frame root = _drawing.Load(dd);
+            if (dd.Version >= 2) {
+                LoadCams(dd, root);
+            } else {
+                LoadCamsV1(dd, root);
             }
 
             RebaseCamera();
+            _camera.Rotation = (float)_rotation.Value;
             RebuildCoverage();
-        }
-        private void LoadDrawingV3(DrawingData dd) {
-            List<Frame> frames = [];
-            foreach (var n in dd.Nodes) {
-                Frame f;
-                if (n.ParentId < 0 || n.ParentId >= frames.Count) {
-                    f = new Frame();
-                } else {
-                    f = frames[n.ParentId].GetOrCreateChild((n.I, n.J));
-                }
-                frames.Add(f);
-                foreach (var e in n.Lines) {
-                    AttachLine(NewLine(e, f));
-                }
-            }
-            Frame root = frames.Count > 0 ? frames[0] : new Frame();
-
-            // Every line an op references lives in exactly one place: the live set, an
-            // undo-stack DeleteOp, or a redo-stack DrawOp (LIFO guarantees this).
-            // Materialize the dead ones into the map first, then wire the by-id
-            // references (move/scale snapshots, redo deletes) to those instances.
-            Dictionary<int, Line> byId = new(_lines);
-            List<(DrawingData.JsonOp Json, EditOp Op)> undoOps =
-                dd.UndoOps.Select(j => (j, MaterializeOp(j, frames, root, byId, redo: false))).ToList();
-            List<(DrawingData.JsonOp Json, EditOp Op)> redoOps =
-                dd.RedoOps.Select(j => (j, MaterializeOp(j, frames, root, byId, redo: true))).ToList();
-            foreach (var (json, op) in undoOps) {
-                ResolveOp(json, op, frames, root, byId, redo: false);
-            }
-            foreach (var (json, op) in redoOps) {
-                ResolveOp(json, op, frames, root, byId, redo: true);
-            }
-            for (int i = undoOps.Count - 1; i >= 0; i--) {
-                _undoOps.Push(undoOps[i].Op);
-            }
-            for (int i = redoOps.Count - 1; i >= 0; i--) {
-                _redoOps.Push(redoOps[i].Op);
-            }
-
-            LoadCams(dd, root);
-        }
-        private static Line NewLine(DrawingData.JsonLine e, Frame f) {
-            return new Line(e.Id, new Vector2D(e.A.X, e.A.Y), new Vector2D(e.B.X, e.B.Y), e.Radius, JsonColor(e.Color)) {
-                Node = f,
-                StrokeId = e.StrokeId >= 0 ? e.StrokeId : e.Id
-            };
-        }
-        private static Frame FrameAt(List<Frame> frames, Frame root, int id) {
-            return id >= 0 && id < frames.Count ? frames[id] : root;
-        }
-        private static EditOp MaterializeOp(DrawingData.JsonOp json, List<Frame> frames, Frame root, Dictionary<int, Line> byId, bool redo) {
-            switch (json.Type) {
-                case "delete": {
-                    DeleteOp op = new();
-                    if (!redo && json.Lines != null) {
-                        // Undo-stack deletes own their dead lines.
-                        foreach (var e in json.Lines) {
-                            Line l = NewLine(e, FrameAt(frames, root, e.NodeId));
-                            byId[l.Id] = l;
-                            op.Lines.Add(l);
-                        }
-                    }
-                    return op;
-                }
-                case "move":
-                    return new MoveOp {
-                        Ref = FrameAt(frames, root, json.RefId),
-                        Delta = new Vector2D(json.Delta?.X ?? 0.0, json.Delta?.Y ?? 0.0)
-                    };
-                case "scale":
-                    return new ScaleOp {
-                        Ref = FrameAt(frames, root, json.RefId),
-                        Center = new Vector2D(json.Center?.X ?? 0.0, json.Center?.Y ?? 0.0),
-                        Factor = json.Factor
-                    };
-                default: {
-                    DrawOp op = new() { First = json.First, Last = json.Last };
-                    if (redo && json.Lines != null) {
-                        op.Lines = json.Lines.Select(e => {
-                            Line l = NewLine(e, FrameAt(frames, root, e.NodeId));
-                            byId[l.Id] = l;
-                            return l;
-                        }).ToList();
-                    }
-                    return op;
-                }
-            }
-        }
-        private static void ResolveOp(DrawingData.JsonOp json, EditOp op, List<Frame> frames, Frame root, Dictionary<int, Line> byId, bool redo) {
-            switch (op) {
-                case DeleteOp del when redo && json.Lines != null:
-                    // Redo-stack deletes reference lines that are alive or held by a
-                    // redo DrawOp above them.
-                    foreach (var e in json.Lines) {
-                        if (byId.TryGetValue(e.Id, out Line? l)) {
-                            del.Lines.Add(l);
-                        }
-                    }
-                    break;
-                case MoveOp m when json.Originals != null:
-                    m.Originals = ResolveSnapshots(json.Originals, frames, root, byId);
-                    break;
-                case ScaleOp s when json.Originals != null:
-                    s.Originals = ResolveSnapshots(json.Originals, frames, root, byId);
-                    break;
-            }
-        }
-        private static List<LineSnapshot> ResolveSnapshots(List<DrawingData.JsonLine> originals, List<Frame> frames, Frame root, Dictionary<int, Line> byId) {
-            List<LineSnapshot> result = new(originals.Count);
-            foreach (var e in originals) {
-                if (!byId.TryGetValue(e.Id, out Line? l)) continue;
-                result.Add(new LineSnapshot {
-                    Line = l,
-                    Node = FrameAt(frames, root, e.NodeId),
-                    A = new Vector2D(e.A.X, e.A.Y),
-                    B = new Vector2D(e.B.X, e.B.Y),
-                    Radius = e.Radius
-                });
-            }
-            return result;
         }
         private void LoadCams(DrawingData dd, Frame root) {
             (_anchor, Vector2D xy, double exp) = FromJsonCam(root, dd.Camera);
@@ -2311,76 +1962,20 @@ namespace GameProject {
                 _savedCams[kv.Key] = new SavedCamD { Node = node, XY = camXY, Exp = camExp, Rotation = kv.Value.Rotation };
             }
         }
-        private List<Line> LoadDrawingV2(DrawingData dd) {
-            List<(int First, int Last)> ranges = GroupRanges(dd);
-            List<Frame> frames = [];
-            foreach (var n in dd.Nodes) {
-                Frame f;
-                if (n.ParentId < 0 || n.ParentId >= frames.Count) {
-                    f = new Frame();
-                } else {
-                    f = frames[n.ParentId].GetOrCreateChild((n.I, n.J));
-                }
-                frames.Add(f);
-                foreach (var e in n.Lines) {
-                    Line l = new(e.Id, new Vector2D(e.A.X, e.A.Y), new Vector2D(e.B.X, e.B.Y), e.Radius, JsonColor(e.Color)) {
-                        Node = f,
-                        StrokeId = DeriveStrokeId(ranges, e.Id)
-                    };
-                    AttachLine(l);
-                }
-            }
-            Frame root = frames.Count > 0 ? frames[0] : new Frame();
+        private void LoadCamsV1(DrawingData dd, Frame root) {
+            _anchor = root;
+            SetXYTween(new Vector2D(dd.Camera.X, dd.Camera.Y), 0);
+            SetExpTween(ScaleToExp(ZToScale(dd.Camera.Z)), 0);
+            SetRotationTween(dd.Camera.Rotation, 0);
 
-            List<Line> redoLines = dd.RedoLines.Select(e => new Line(e.Id, new Vector2D(e.A.X, e.A.Y), new Vector2D(e.B.X, e.B.Y), e.Radius, JsonColor(e.Color)) {
-                Node = FrameAt(frames, root, e.NodeId),
-                StrokeId = DeriveStrokeId(ranges, e.Id)
-            }).ToList();
-
-            LoadCams(dd, root);
-            return redoLines;
-        }
-        /// <summary>
-        /// Converts the pre-v3 id-range group stacks into DrawOps. redoLines is in
-        /// file order: the top group's lines first (ids descending within a group),
-        /// matching how the old Undo pushed them.
-        /// </summary>
-        private void MigrateGroups(DrawingData dd, List<Line> redoLines) {
-            for (int i = dd.UndoGroups.Count - 1; i >= 0; i--) {
-                var g = dd.UndoGroups[i];
-                _undoOps.Push(new DrawOp { First = g.First, Last = g.Last });
+            foreach (var kv in dd.SavedCams) {
+                _savedCams[kv.Key] = new SavedCamD {
+                    Node = root,
+                    XY = new Vector2D(kv.Value.X, kv.Value.Y),
+                    Exp = ScaleToExp(ZToScale(kv.Value.Z)),
+                    Rotation = kv.Value.Rotation
+                };
             }
-            List<DrawOp> redoOps = [];
-            int cursor = 0;
-            foreach (var g in dd.RedoGroups) {
-                int count = g.Last - g.First + 1;
-                if (cursor + count > redoLines.Count) break;
-                redoOps.Add(new DrawOp { First = g.First, Last = g.Last, Lines = redoLines.GetRange(cursor, count) });
-                cursor += count;
-            }
-            for (int i = redoOps.Count - 1; i >= 0; i--) {
-                _redoOps.Push(redoOps[i]);
-            }
-        }
-        private static List<(int First, int Last)> GroupRanges(DrawingData dd) {
-            List<(int First, int Last)> ranges = dd.UndoGroups.Concat(dd.RedoGroups)
-                .Select(g => (g.First, g.Last)).ToList();
-            ranges.Sort();
-            return ranges;
-        }
-        private static int DeriveStrokeId(List<(int First, int Last)> ranges, int id) {
-            int lo = 0, hi = ranges.Count - 1, best = -1;
-            while (lo <= hi) {
-                int mid = lo + (hi - lo) / 2;
-                if (ranges[mid].First <= id) {
-                    best = mid;
-                    lo = mid + 1;
-                } else {
-                    hi = mid - 1;
-                }
-            }
-            if (best >= 0 && id <= ranges[best].Last) return ranges[best].First;
-            return id;
         }
         private static void BackupV2Drawing(DrawingData dd) {
             // Same safety net as the v1 migration: a v2 build reads a v3 file's Nodes
@@ -2397,44 +1992,6 @@ namespace GameProject {
             if (dd.Lines.Count == 0 && dd.RedoLines.Count == 0) return;
 
             Store.Backup(Store.DrawingFile, "Drawing.v1.bak.json");
-        }
-        private List<Line> LoadDrawingV1(DrawingData dd) {
-            // v1: float coordinates in one flat world frame. Everything lands in a
-            // fresh root and gets re-homed to the proper cells by NormalizeAnchor.
-            List<(int First, int Last)> ranges = GroupRanges(dd);
-            Frame root = _anchor;
-            foreach (var e in dd.Lines) {
-                var (f, a, b, r) = NormalizeAnchor(root, new Vector2D(e.A.X, e.A.Y), new Vector2D(e.B.X, e.B.Y), e.Radius);
-                Line l = new(e.Id, a, b, r, JsonColor(e.Color)) {
-                    Node = f,
-                    StrokeId = DeriveStrokeId(ranges, e.Id)
-                };
-                AttachLine(l);
-            }
-            List<Line> redoLines = dd.RedoLines.Select(e => {
-                var (f, a, b, r) = NormalizeAnchor(root, new Vector2D(e.A.X, e.A.Y), new Vector2D(e.B.X, e.B.Y), e.Radius);
-                return new Line(e.Id, a, b, r, JsonColor(e.Color)) {
-                    Node = f,
-                    StrokeId = DeriveStrokeId(ranges, e.Id)
-                };
-            }).ToList();
-
-            SetXYTween(new Vector2D(dd.Camera.X, dd.Camera.Y), 0);
-            SetExpTween(ScaleToExp(ZToScale(dd.Camera.Z)), 0);
-            SetRotationTween(dd.Camera.Rotation, 0);
-
-            foreach (var kv in dd.SavedCams) {
-                _savedCams[kv.Key] = new SavedCamD {
-                    Node = root,
-                    XY = new Vector2D(kv.Value.X, kv.Value.Y),
-                    Exp = ScaleToExp(ZToScale(kv.Value.Z)),
-                    Rotation = kv.Value.Rotation
-                };
-            }
-            return redoLines;
-        }
-        private static Color JsonColor(DrawingData.Color? c) {
-            return c == null ? TWColor.Transparent : new Color(c.R, c.G, c.B);
         }
         private static (Frame Node, Vector2D XY, double Exp) FromJsonCam(Frame root, DrawingData.Cam cam) {
             Frame f = root;
@@ -2618,19 +2175,28 @@ namespace GameProject {
         readonly Settings _settings;
 
         Frame _anchor = null!;
-        Dictionary<int, Line> _lines = null!;
-        // Live lines of each stroke, keyed by StrokeId. Kept in sync with _lines.
-        Dictionary<int, List<Line>> _strokes = null!;
+        Drawing _drawing = null!;
         readonly List<Drawable> _drawables = [];
         Drawable[] _sortScratch = [];
         float _screenRadius;
         readonly CoverageStack _coverage = new();
-        (int First, int Last) _group = (0, 0);
-        bool _hasPendingHistory = false;
-        Stack<EditOp> _undoOps = null!;
-        Stack<EditOp> _redoOps = null!;
 
-        int _nextId;
+        // Null until the drawing is loaded.
+        SaveState? _savedState;
+        // Compares unequal to any real state.
+        static readonly SaveState _saveFailed = new(-1, -1, null!, default, 0.0, 0f, default, false, 0f, 0f);
+        Task? _saving;
+        double _lastSaveMs = 0.0;
+        // Goes up when a camera or brush size slot is written.
+        long _slotRevision = 0;
+        const double AutosaveMs = 30000.0;
+
+        double _busyMs = 0.0;
+        double _drawnMs = 0.0;
+        Vector2 _lastPointer;
+        Vector2 _lastView;
+        const double IdleAfterMs = 500.0;
+        const double IdleRedrawMs = 500.0;
 
         ICondition _quit =
             new AnyCondition(
@@ -2913,9 +2479,7 @@ namespace GameProject {
 
         Vector2D _mouseWorld;
         Vector2D _dragAnchor = Vector2D.Zero;
-        // Scratch: NormalizeAnchor's descent path, and the collect/hit-test walks'
-        // per-level camera digit ledger (see SplitCam).
-        readonly List<(long X, long Y)> _rehomePath = [];
+        // Scratch: the collect/hit-test walks' per-level camera digit ledger (see SplitCam).
         readonly List<(long Rx, long Ry, double Fx, double Fy)> _walkUp = [];
         // Highest id EmitLine saw whose drawable covers the whole screen this frame.
         int _emitFullCoverId = -1;

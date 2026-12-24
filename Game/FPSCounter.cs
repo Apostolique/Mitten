@@ -54,6 +54,10 @@ namespace GameProject {
             }
         }
 
+        /// <summary>Counts a frame that was left out on purpose, so it isn't reported as
+        /// dropped.</summary>
+        public void SkipDraw() => _frameCounter++;
+
         private TimeSpan _targetElapsedTime;
         private int _targetFPS;
 

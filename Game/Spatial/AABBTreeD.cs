@@ -666,8 +666,8 @@ namespace GameProject {
                 (_indices[indexB], _indices[indexA]) = (_indices[indexA], _indices[indexB]);
                 (_costs[indexB], _costs[indexA]) = (_costs[indexA], _costs[indexB]);
             }
-            private readonly void EnsureSizeOrDouble<K>(ref K[] array, int neededCapacity) {
-                if (array.Length < neededCapacity) {
+            private readonly void EnsureSizeOrDouble<K>(ref K[] array, int index) {
+                if (array.Length <= index) {
                     Array.Resize(ref array, array.Length * 2);
                 }
             }

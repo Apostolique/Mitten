@@ -9,6 +9,8 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <WasmBuildNative>true</WasmBuildNative>
+    <!-- The interpreter can't hold 60 fps on a big drawing. This only affects publishing. -->
+    <RunAOTCompilation Condition="'$(Configuration)' == 'Release'">true</RunAOTCompilation>
     <MonoGamePlatform>WebGL2</MonoGamePlatform>
     <DefineConstants>$(DefineConstants);BROWSER</DefineConstants>
   </PropertyGroup>

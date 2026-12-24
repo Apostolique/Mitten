@@ -110,17 +110,7 @@ namespace GameProject {
         private void CommitMove() {
             Vector2D delta = _moveCurrent - _moveOrigin;
             if (_selectedStrokes.Count == 0 || delta == Vector2D.Zero) return;
-            MoveOp op = new() { Ref = _anchor, Delta = delta };
-            foreach (int sid in _selectedStrokes) {
-                if (!_strokes.TryGetValue(sid, out List<Line>? lines)) continue;
-                foreach (Line l in lines) {
-                    op.Originals.Add(new LineSnapshot { Line = l, Node = l.Node, A = l.A, B = l.B, Radius = l.Radius });
-                }
-            }
-            if (op.Originals.Count == 0) return;
-            ApplyMove(op);
-            _undoOps.Push(op);
-            _redoOps.Clear();
+            _drawing.Move(_anchor, delta, _selectedStrokes);
             RebuildCoverage();
             RefreshSelection();
         }
@@ -153,37 +143,14 @@ namespace GameProject {
             double factor = ScaleFactor();
             // A sloppy click on a handle is not a scale.
             if (_selectedStrokes.Count == 0 || Math.Abs(factor - 1.0) < 0.005) return;
-            ScaleOp op = new() { Ref = _anchor, Center = (_selBoundsMin + _selBoundsMax) / 2.0, Factor = factor };
-            foreach (int sid in _selectedStrokes) {
-                if (!_strokes.TryGetValue(sid, out List<Line>? lines)) continue;
-                foreach (Line l in lines) {
-                    op.Originals.Add(new LineSnapshot { Line = l, Node = l.Node, A = l.A, B = l.B, Radius = l.Radius });
-                }
-            }
-            if (op.Originals.Count == 0) return;
-            ApplyScale(op);
-            _undoOps.Push(op);
-            _redoOps.Clear();
+            _drawing.Scale(_anchor, (_selBoundsMin + _selBoundsMax) / 2.0, factor, _selectedStrokes);
             RebuildCoverage();
             RefreshSelection();
         }
 
         private void DeleteSelection() {
-            List<Line> doomed = [];
-            foreach (int sid in _selectedStrokes) {
-                if (_strokes.TryGetValue(sid, out List<Line>? lines)) {
-                    doomed.AddRange(lines);
-                }
-            }
+            _drawing.Delete(_selectedStrokes);
             ClearSelection();
-            if (doomed.Count == 0) return;
-            DeleteOp op = new();
-            foreach (Line l in doomed) {
-                DetachLine(l);
-                op.Lines.Add(l);
-            }
-            _undoOps.Push(op);
-            _redoOps.Clear();
             RebuildCoverage();
         }
 
@@ -197,9 +164,10 @@ namespace GameProject {
         /// the selection or to the selected strokes themselves.</summary>
         private void RefreshSelection() {
             _selectedIds.Clear();
-            _selectedStrokes.RemoveWhere(sid => !_strokes.ContainsKey(sid));
+            _selectedStrokes.RemoveWhere(sid => !_drawing.TryGetStroke(sid, out _));
             foreach (int sid in _selectedStrokes) {
-                foreach (Line l in _strokes[sid]) {
+                if (!_drawing.TryGetStroke(sid, out List<Line>? lines)) continue;
+                foreach (Line l in lines) {
                     _selectedIds.Add(l.Id);
                 }
             }
@@ -209,12 +177,12 @@ namespace GameProject {
         private void RecomputeSelectionBounds() {
             _selBoundsValid = false;
             foreach (int sid in _selectedStrokes) {
-                if (!_strokes.TryGetValue(sid, out List<Line>? lines)) continue;
+                if (!_drawing.TryGetStroke(sid, out List<Line>? lines)) continue;
                 foreach (Line l in lines) {
                     // The frame-to-frame transform is a positive scale plus a
                     // translation, so corner order is preserved.
-                    Vector2D mn = TransformPoint(l.Node, _anchor, new Vector2D(l.AABB.Left, l.AABB.Top));
-                    Vector2D mx = TransformPoint(l.Node, _anchor, new Vector2D(l.AABB.Right, l.AABB.Bottom));
+                    Vector2D mn = Drawing.TransformPoint(l.Node, _anchor, new Vector2D(l.AABB.Left, l.AABB.Top));
+                    Vector2D mx = Drawing.TransformPoint(l.Node, _anchor, new Vector2D(l.AABB.Right, l.AABB.Bottom));
                     if (!_selBoundsValid) {
                         _selBoundsMin = mn;
                         _selBoundsMax = mx;
