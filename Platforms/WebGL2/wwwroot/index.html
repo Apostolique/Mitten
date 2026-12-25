@@ -236,6 +236,11 @@
         // pixels and scales its view by this.
         globalThis.mittenUiScale = function () { return window.devicePixelRatio || 1; };
 
+        globalThis.mittenIsTouchFirst = function ()
+        {
+            return window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+        };
+
         // The host drives `Game.IsActive` off the window's focus and blur events and the page's
         // visibility, and Apos.Input gates every condition on it, so an inactive game can't
         // report a press. The pointer position isn't gated, which is why this shows up as a

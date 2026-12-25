@@ -13,7 +13,8 @@ namespace GameProject {
     /// On screen buttons for undo, redo, the eraser, the brush size, the camera slots and the
     /// colors. Each of those is a key or a hover everywhere else, and a touch screen has
     /// neither, so the bar is the only way to reach them with a finger. It appears on the
-    /// first contact and goes away again as soon as a mouse moves.
+    /// first contact, or from the start in a phone's browser, and goes away again as soon as
+    /// a mouse moves.
     /// </summary>
     /// <remarks>
     /// Every button does one thing on a tap. Holding one does its second thing, where it has

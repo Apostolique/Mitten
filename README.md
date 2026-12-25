@@ -11,6 +11,8 @@ Grab the builds <https://apos.itch.io/mitten>. It also runs in the browser there
 
 ## Controls
 
+Press H in the app to show or hide the list of controls. An empty canvas shows the basics until you draw on it.
+
 ### Draw
 
 * Left click to draw.
@@ -29,7 +31,8 @@ Grab the builds <https://apos.itch.io/mitten>. It also runs in the browser there
 * Two fingers to zoom and pan at the same time. Pinch to zoom, and drag either finger to move the canvas. Whatever sits between your fingers stays between them.
 
 A touch screen has no keyboard and nothing to hover with, so a bar of buttons shows up on
-the first contact and covers what the shortcuts do. It runs along the bottom in portrait and
+the first contact and covers what the shortcuts do. In a phone's browser it's there from the
+start. It runs along the bottom in portrait and
 up the left edge in landscape, and it goes away again as soon as a mouse moves. A row too
 long for the screen scrolls: drag along it to reach the rest.
 
@@ -52,7 +55,7 @@ The size and camera panels open above the bar, and tapping the same button again
 
 ### Camera
 
-* Middle click to drag the camera.
+* Right click or middle click to drag the camera. You can also hold X and move the mouse, which works well on a trackpad.
 * Scroll wheel to zoom.
 * Control + Middle click to zoom. Drag up to zoom in and down to zoom out.
 * Dot and Comma to rotate.
@@ -71,6 +74,7 @@ The size and camera panels open above the bar, and tapping the same button again
 * Alt + Enter for the fullscreen mode.
 * M to show or hide the mouse cursor.
 * B to box select and edit strokes.
+* H to show or hide the controls.
 
 In the browser, F11 and Alt + Enter do nothing and Escape doesn't quit. Use itch.io's own
 fullscreen button instead.

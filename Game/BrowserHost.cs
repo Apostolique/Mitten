@@ -15,6 +15,10 @@ namespace GameProject {
         [JSImport("globalThis.mittenUiScale")]
         public static partial double UiScale();
 
+        /// <summary>Whether the main pointer is a finger.</summary>
+        [JSImport("globalThis.mittenIsTouchFirst")]
+        public static partial bool IsTouchFirst();
+
         /// <summary>Reads every stored drawing into memory, so that <see cref="Read"/> can
         /// answer synchronously. Has to finish before the game is built.</summary>
         [JSImport("globalThis.mittenLoad")]

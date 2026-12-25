@@ -6,7 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
-- Nothing yet!
+### Added
+
+- An empty canvas shows the basic controls until the first stroke.
+- H shows the list of controls.
+
+### Changed
+
+- On phones, the browser version shows the button bar from the start.
 
 ## [3.7.0] - 2026-12-24
 

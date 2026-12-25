@@ -112,6 +112,12 @@ namespace GameProject {
 
             LoadDrawing();
             _savedState = CurrentSaveState();
+            SetupHint();
+
+            #if BROWSER
+            // The button bar otherwise waits for a first touch.
+            _touchUi = BrowserHost.IsTouchFirst();
+            #endif
         }
 
         protected override void UnloadContent() {
@@ -168,12 +174,17 @@ namespace GameProject {
             InputHelper.UpdateSetup(gameTime);
             TweenHelper.UpdateSetup(gameTime);
 
-            // Nothing to quit to in a browser tab, and Escape is the key that leaves the
-            // fullscreen the player is most likely drawing in.
-            #if !BROWSER
-            if (_quit.Pressed())
-                Exit();
-            #endif
+            if (_quit.Pressed()) {
+                if (_showHelp) {
+                    _showHelp = false;
+                } else {
+                    // Nothing to quit to in a browser tab, and Escape is the key that leaves the
+                    // fullscreen the player is most likely drawing in.
+                    #if !BROWSER
+                    Exit();
+                    #endif
+                }
+            }
 
             if (_toggleDebug.Pressed()) _showDebug = !_showDebug;
             if (_togglePaths.Pressed()) _usePaths = !_usePaths;
@@ -194,6 +205,7 @@ namespace GameProject {
             #endif
 
             UpdateTouchUi();
+            UpdateHelp();
 
             // Unplugging a tablet mid stroke means its lift never arrives.
             if (_isTabletDrawing && !_tabletIsValid) FinishStroke();
@@ -211,7 +223,9 @@ namespace GameProject {
             } else {
                 UpdateCamera();
 
-                if (_tool == Tool.Select) {
+                if (_showHelp || _helpContact) {
+                    FinishStroke();
+                } else if (_tool == Tool.Select) {
                     if (_touchOwned < 0) {
                         UpdateSelect();
                     }
@@ -241,7 +255,12 @@ namespace GameProject {
                 }
             }
 
+            UpdateHint();
+
             if (!_isMouseDrawing && !_isTabletDrawing && _selGesture == SelGesture.None) {
+                if (_toggleHelp.Pressed()) {
+                    _showHelp = !_showHelp;
+                }
                 if (_toggleEraser.Pressed()) {
                     SetTool(Tool.Erase);
                 }
@@ -362,6 +381,8 @@ namespace GameProject {
             _fps.Draw(gameTime);
             _drawnMs = TweenHelper.TotalMS;
             GraphicsDevice.Clear(_bgColor);
+            Vector2 view = ViewSize;
+            DrawHint(view);
 
             _sb.Begin(_camera.View * UiMatrix);
             _pathCount = 0;
@@ -374,7 +395,6 @@ namespace GameProject {
             }
 
             _drawables.Clear();
-            Vector2 view = ViewSize;
             _screenRadius = 0.5f * MathF.Sqrt(view.X * view.X + view.Y * view.Y) + 2f;
             int fullCoverId = _coverage.Collect(_drawables, _camera.XY, _camera.Scale, _screenRadius);
             _emitFullCoverId = -1;
@@ -510,6 +530,7 @@ namespace GameProject {
             } else if (_touchPick != TouchPick.None) {
                 DrawTouchPicker(view);
             }
+            DrawHelp(view);
             DrawTouchUi(view);
 
             if (_showDebug) {
@@ -1827,6 +1848,7 @@ namespace GameProject {
                 || now < _exp.StartTime + _exp.Duration
                 || now < _rotation.StartTime + _rotation.Duration
                 || !_zoomSidebar.IsDone
+                || _hintFade is { IsDone: false }
                 || InputHelper.IsActive != InputHelper.OldIsActive
                 || InputHelper.NewMouse != InputHelper.OldMouse
                 || InputHelper.NewKeyboard != InputHelper.OldKeyboard
