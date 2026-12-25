@@ -13,6 +13,7 @@ namespace GameProject {
         public bool IsBorderless { get; set; } = false;
         public bool ShowMouse { get; set; } = true;
         public bool ShowColorPanel { get; set; } = false;
+        public bool ShowPalette { get; set; } = true;
         public bool ColorPanelLeft { get; set; } = false;
         // Null until the panel is moved, which leaves it on top or next to the touch buttons.
         public bool? ColorPanelBottom { get; set; } = null;

@@ -9,19 +9,20 @@ using System.Collections.Generic;
 namespace GameProject {
     /// <summary>
     /// The color panel, which stays open next to the drawing: the ink and the background, a hue
-    /// ring around a triangle of its shades, three strips to nudge the color with, and the
-    /// palette. C toggles it.
+    /// ring around a triangle of its shades, three strips to nudge the color with, the palette and
+    /// the user's own swatches. C toggles it.
     /// </summary>
     /// <remarks>
     /// Laid out in its own units with the origin at its top left corner, and scaled down as a
     /// whole when the window is too small for it.
     /// </remarks>
     public partial class GameRoot {
-        enum PanelGrab { None, Panel, Ring, Triangle, Hue, Saturation, Lightness, Palette, Dropper }
+        enum PanelGrab { None, Panel, Ring, Triangle, Hue, Saturation, Lightness, Palette, Swatch, Dropper }
 
         /// <summary>First and Last are how far up and left, and down and right, it can go.</summary>
         private readonly record struct PanelLayout(
-            Vector2 At, Vector2 First, Vector2 Last, Vector2 Size, float Scale, Vector2 Palette) {
+            Vector2 At, Vector2 First, Vector2 Last, Vector2 Size, float Scale, Vector2 Palette, Vector2 Swatches) {
+
             public Vector2 ToScreen(Vector2 p) => At + p * Scale;
             public Vector2 ToPanel(Vector2 p) => (p - At) / Scale;
             public bool Contains(Vector2 p) =>
@@ -36,8 +37,11 @@ namespace GameProject {
             Vector2 b = new(view.X - PanelGap, view.Y - pad.Y - PanelGap);
             Vector2 room = Vector2.Max(b - a, Vector2.One);
 
-            Vector2 tall = new(PanelWidth + 2f * PanelInset, PickerHeight + PanelGap + PaletteHeight + 2f * PanelInset);
-            Vector2 wide = new(2f * PanelWidth + PanelGap + 2f * PanelInset, PickerHeight + 2f * PanelInset);
+            // The swatches go last, so a new row leaves the rest where it is.
+            float above = _settings.ShowPalette ? PaletteHeight + SwatchGap : 0f;
+            float colors = above + SwatchRows * SwatchCell;
+            Vector2 tall = new(PanelWidth + 2f * PanelInset, PickerHeight + PanelGap + colors + 2f * PanelInset);
+            Vector2 wide = new(2f * PanelWidth + PanelGap + 2f * PanelInset, MathF.Max(PickerHeight, colors) + 2f * PanelInset);
             float tallScale = MathF.Min(1f, MathF.Min(room.X / tall.X, room.Y / tall.Y));
             float wideScale = MathF.Min(1f, MathF.Min(room.X / wide.X, room.Y / wide.Y));
             bool isTall = tallScale >= wideScale;
@@ -51,7 +55,7 @@ namespace GameProject {
                 _settings.ColorPanelLeft ? a.X : last.X,
                 _settings.ColorPanelBottom ?? pad.Y > 0f ? last.Y : a.Y);
             Vector2 at = Vector2.Clamp(corner + PanelOffset, a, last);
-            return new PanelLayout(at, a, last, size, scale, palette);
+            return new PanelLayout(at, a, last, size, scale, palette, palette + new Vector2(0f, above));
         }
 
         /// <summary>How far the panel is from its corner, while it's dragged and while it slides
@@ -90,6 +94,7 @@ namespace GameProject {
         private void ToggleColorPanel() {
             _settings.ShowColorPanel = !_settings.ShowColorPanel;
             _dropperArmed = false;
+            if (_panelGrab == PanelGrab.Swatch) _panelGrab = PanelGrab.None;
         }
 
         private bool PanelOpen => _settings.ShowColorPanel && _touchPick == TouchPick.None;
@@ -160,8 +165,20 @@ namespace GameProject {
                 _panelBackground = true;
             } else if (Vector2.Distance(at, DropperAt) <= SwatchHit) {
                 _dropperArmed = !_dropperArmed;
-            } else if (InBox(at, panel.Palette, new Vector2(PanelWidth, PaletteHeight))) {
+            } else if (Vector2.Distance(at, PaletteToggleAt) <= SwatchHit) {
+                _settings.ShowPalette = !_settings.ShowPalette;
+            } else if (_settings.ShowPalette && InBox(at, panel.Palette, new Vector2(PanelWidth, PaletteHeight))) {
                 _panelGrab = PanelGrab.Palette;
+            } else if (HitSwatch(panel, at) is int cell && cell >= 0) {
+                if (cell < _cp.Swatches.Count) {
+                    _panelGrab = PanelGrab.Swatch;
+                    _swatch = cell;
+                    _swatchFrom = p;
+                    _swatchDragged = false;
+                } else if (!_cp.Swatches.Contains(PanelColor)) {
+                    _cp.Swatches.Add(PanelColor);
+                    SwatchesChanged();
+                }
             } else if (Vector2.Distance(at, WheelAt) is float d && d <= WheelRadius + 4f) {
                 if (d >= WheelRadius - RingWidth - 3f) {
                     _panelGrab = PanelGrab.Ring;
@@ -231,7 +248,11 @@ namespace GameProject {
                     Pick(_strips.ToOkhsv());
                     break;
                 case PanelGrab.Palette:
-                    PanelColor = _cp.ColorAt(panel.Palette, new Vector2(PanelWidth, PaletteHeight), at);
+                    PanelColor = _cp.GridColorAt(panel.Palette, new Vector2(PanelWidth, PaletteHeight), at);
+                    break;
+                case PanelGrab.Swatch:
+                    _swatchAt = p;
+                    if (Vector2.Distance(p, _swatchFrom) > SwatchSlop) _swatchDragged = true;
                     break;
                 case PanelGrab.Dropper:
                     PanelColor = SampleCanvas(p);
@@ -242,11 +263,55 @@ namespace GameProject {
         private void ReleasePanel() {
             if (_panelGrab == PanelGrab.Panel) {
                 ThrowPanel();
+            } else if (_panelGrab == PanelGrab.Swatch) {
+                DropSwatch();
             } else if (_panelGrab == PanelGrab.Dropper) {
                 _dropperArmed = false;
             }
             _panelGrab = PanelGrab.None;
         }
+
+        /// <summary>A click picks the swatch. A drag moves it, or removes it when it ends off the
+        /// panel.</summary>
+        private void DropSwatch() {
+            Color c = _cp.Swatches[_swatch];
+            if (!_swatchDragged) {
+                PanelColor = c;
+                return;
+            }
+            int target = SwatchTarget(LayoutPanel(ViewSize));
+            if (target == _swatch) return;
+            _cp.Swatches.RemoveAt(_swatch);
+            if (target >= 0) _cp.Swatches.Insert(target, c);
+            SwatchesChanged();
+        }
+
+        private void SwatchesChanged() {
+            _cp.Refresh();
+            SavePalette();
+        }
+
+        /// <summary>Where the dragged swatch would land, or -1 when it's off the panel.</summary>
+        private int SwatchTarget(PanelLayout panel) {
+            if (!panel.Contains(_swatchAt)) return -1;
+            Vector2 at = (panel.ToPanel(_swatchAt) - panel.Swatches) / SwatchCell;
+            int column = Math.Clamp((int)MathF.Floor(at.X), 0, SwatchColumns - 1);
+            int row = Math.Clamp((int)MathF.Floor(at.Y), 0, SwatchRows - 1);
+            return Math.Min(row * SwatchColumns + column, _cp.Swatches.Count - 1);
+        }
+
+        /// <summary>The swatch at a point on the panel, or the add button that comes after the
+        /// last one, or -1.</summary>
+        private int HitSwatch(PanelLayout panel, Vector2 at) {
+            if (!InBox(at, panel.Swatches, new Vector2(PanelWidth, SwatchRows * SwatchCell))) return -1;
+            Vector2 cell = (at - panel.Swatches) / SwatchCell;
+            int i = Math.Min((int)cell.Y, SwatchRows - 1) * SwatchColumns + Math.Min((int)cell.X, SwatchColumns - 1);
+            return i < SwatchCells ? i : -1;
+        }
+
+        /// <summary>The add button takes a cell until there's no room left.</summary>
+        private int SwatchCells => Math.Min(_cp.Swatches.Count + 1, MaxSwatches);
+        private int SwatchRows => (SwatchCells + SwatchColumns - 1) / SwatchColumns;
 
         /// <summary>I held down takes the color under the pointer.</summary>
         private void UpdateDropper() {
@@ -370,11 +435,12 @@ namespace GameProject {
             for (int i = 0; i < 3; i++) {
                 _sb.FillRectangle(panel.ToScreen(StripAt(i)), strip * s, _stripTextures[i]!, 4f * s);
             }
-            _cp.DrawGrid(_sb, panel.ToScreen(panel.Palette), new Vector2(PanelWidth, PaletteHeight) * s, PanelColor);
+            if (_settings.ShowPalette) _cp.DrawGrid(_sb, panel.ToScreen(panel.Palette), new Vector2(PanelWidth, PaletteHeight) * s, PanelColor);
             _sb.End();
 
             _sb.Begin(UiMatrix);
             DrawPanelSwatches(panel);
+            DrawSwatches(panel);
             float turn = (float)(HueRing.Turn(_picked.H) * Math.Tau);
             Vector2 onRing = -new Vector2(MathF.Cos(turn), MathF.Sin(turn)) * (WheelRadius - RingWidth / 2f);
             Marker(panel.ToScreen(WheelAt + onRing), RingWidth / 2f, (_picked with { S = 1.0, V = 1.0 }).ToColor());
@@ -416,6 +482,68 @@ namespace GameProject {
             float r = SwatchRadius * s;
             _sb.FillCircle(c, r, _dropperArmed ? FaceOn : FaceIdle);
             DrawEyedropper(c - DropperAxis * r * 0.55f, r, IconTint, 0f);
+
+            c = panel.ToScreen(PaletteToggleAt);
+            _sb.FillCircle(c, r, FaceIdle);
+            Vector2 cell = new(r * 0.28f);
+            for (int i = 0; i < 9; i++) {
+                Vector2 at = c + new Vector2(i % 3 - 1, i / 3 - 1) * r * 0.38f;
+                _sb.FillRectangle(at - cell / 2f, cell, _settings.ShowPalette ? IconTint : IconOff, 1f * s);
+            }
+        }
+
+        private void DrawSwatches(PanelLayout panel) {
+            float s = panel.Scale;
+            List<Color> colors = _cp.Swatches;
+            bool dragged = _panelGrab == PanelGrab.Swatch && _swatchDragged;
+            int target = dragged ? SwatchTarget(panel) : -1;
+            float half = (SwatchCell / 2f - 2f) * s;
+
+            int cell = 0;
+            for (int i = 0; i < colors.Count; i++) {
+                if (dragged && i == _swatch) continue;
+                // The others make room for it.
+                if (cell == target) cell++;
+                Fill(Center(cell++), half, colors[i], colors[i] == PanelColor);
+            }
+
+            if (colors.Count < MaxSwatches) {
+                Vector2 c = Center(colors.Count);
+                Color tint = colors.Contains(PanelColor) ? IconOff : IconTint;
+                Vector2 x = new(5f * s, 0f);
+                Vector2 y = new(0f, 5f * s);
+                _sb.FillRectangle(c - new Vector2(half), new Vector2(half * 2f), FaceIdle, 5f * s);
+                _sb.FillLine(c - x, c + x, 1.2f * s, tint);
+                _sb.FillLine(c - y, c + y, 1.2f * s, tint);
+            }
+
+            if (!dragged) return;
+            // A finger would cover it.
+            Vector2 at = _touchOwned >= 0 ? _swatchAt - new Vector2(0f, 40f) : _swatchAt;
+            Fill(at, half * 1.4f, colors[_swatch], true);
+            if (target < 0) {
+                Vector2 a = new(4.5f * s, 4.5f * s);
+                Vector2 b = new(4.5f * s, -4.5f * s);
+                _sb.FillLine(at - a, at + a, 2f * s, TWColor.Black);
+                _sb.FillLine(at - b, at + b, 2f * s, TWColor.Black);
+                _sb.FillLine(at - a, at + a, 1f * s, TWColor.White);
+                _sb.FillLine(at - b, at + b, 1f * s, TWColor.White);
+            }
+
+            Vector2 Center(int i) => panel.ToScreen(
+                panel.Swatches + new Vector2(i % SwatchColumns + 0.5f, i / SwatchColumns + 0.5f) * SwatchCell);
+            void Fill(Vector2 c, float radius, Color color, bool outlined) {
+                Vector2 xy = c - new Vector2(radius);
+                Vector2 size = new(radius * 2f);
+                _sb.FillRectangle(xy, size, color, 5f * s);
+                if (outlined) {
+                    _sb.BorderRectangle(xy, size, TWColor.Black, 4f * s, 5f * s);
+                    _sb.BorderRectangle(xy, size, TWColor.White, 2f * s, 5f * s);
+                } else {
+                    // Keeps the ones that match the panel visible.
+                    _sb.BorderRectangle(xy, size, PanelEdge, 1f, 5f * s);
+                }
+            }
         }
 
         /// <summary>An eyedropper with its tip at a point, pointing down and to the left.</summary>
@@ -552,6 +680,13 @@ namespace GameProject {
         bool _dropperArmed = false;
         bool _dropperHeld = false;
 
+        /// <summary>The swatch that's held, where it was pressed, and where it is now.</summary>
+        int _swatch;
+        Vector2 _swatchFrom;
+        Vector2 _swatchAt;
+        /// <summary>Whether it moved enough to not be a click.</summary>
+        bool _swatchDragged = false;
+
         Okhsv _picked = new(0.0, 0.0, 1.0);
         Color _pickedColor = TWColor.White;
         /// <summary>Stays anchored to its base color until one is picked some other way, so the
@@ -584,12 +719,18 @@ namespace GameProject {
         const float StripHeight = 18f;
         const float StripGap = 10f;
         const float PaletteHeight = 150f;
+        const int SwatchColumns = 8;
+        const int MaxSwatches = 4 * SwatchColumns;
+        const float SwatchCell = PanelWidth / SwatchColumns;
+        const float SwatchGap = 12f;
+        const float SwatchSlop = 6f;
         const float StripsTop = PanelInset + 2f * SwatchRadius + 14f + 2f * WheelRadius + 14f;
         const float PickerHeight = StripsTop - PanelInset + 3f * StripHeight + 2f * StripGap;
 
         static readonly Vector2 InkAt = new(PanelInset + SwatchRadius, PanelInset + SwatchRadius);
         static readonly Vector2 PaperAt = InkAt + new Vector2(2f * SwatchRadius + 10f, 0f);
         static readonly Vector2 DropperAt = new(PanelInset + PanelWidth - SwatchRadius, PanelInset + SwatchRadius);
+        static readonly Vector2 PaletteToggleAt = DropperAt - new Vector2(2f * SwatchRadius + 10f, 0f);
         static readonly Vector2 WheelAt = new(PanelInset + PanelWidth / 2f, PanelInset + 2f * SwatchRadius + 14f + WheelRadius);
     }
 }

@@ -32,6 +32,8 @@ Press H in the app to show or hide the list of controls. An empty canvas shows t
 * The circle and the square at the top are the ink and the background. Click one to edit it.
 * The ring picks the hue. The triangle goes between black, white and the pure color.
 * The strips shift the hue, the saturation and the lightness. The color you started from stays in the middle until you pick a new one some other way. Right click a strip to put it back in the middle.
+* The grid button hides the palette. It's still there under Alt.
+* The bottom row is for your own swatches. The + adds the current color. Drag a swatch to move it, or off the panel to remove it. They come first in the palette under Alt too.
 * The eyedropper takes the color of the next spot you press on the canvas.
 * Drag an empty part of the panel to move it to another corner. You can also throw it there.
 

@@ -27,6 +27,8 @@ namespace GameProject {
             [TWColor.Pink050, TWColor.Pink100, TWColor.Pink200, TWColor.Pink300, TWColor.Pink400, TWColor.Pink500, TWColor.Pink600, TWColor.Pink700, TWColor.Pink800, TWColor.Pink900, TWColor.Pink950],
             [TWColor.Rose050, TWColor.Rose100, TWColor.Rose200, TWColor.Rose300, TWColor.Rose400, TWColor.Rose500, TWColor.Rose600, TWColor.Rose700, TWColor.Rose800, TWColor.Rose900, TWColor.Rose950],
         ];
+        // The ones added from the color panel. Absent on older files.
+        public Color[]? Swatches { get; set; } = [];
 
         public class Color {
             public byte R { get; set; } = 255;

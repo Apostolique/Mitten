@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - An empty canvas shows the basic controls until the first stroke.
 - H shows the list of controls.
 - C opens a color panel with a hue ring, a triangle, three strips and the palette.
+- The color panel has room for 32 swatches of your own. They also show up first in the palette under Alt.
+- The palette can be hidden from the color panel.
 - An eyedropper, in the color panel or by holding I.
 - The ink color is saved with the drawing.
 

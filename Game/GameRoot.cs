@@ -124,7 +124,6 @@ namespace GameProject {
             _tablet?.Dispose();
 
             SaveOnExit();
-            // SavePalette(); // Not required unless we code a palette creation UI.
 
             #if !BROWSER
             if (!_settings.IsFullscreen) {
@@ -1985,7 +1984,8 @@ namespace GameProject {
                 }
             }
             Palette p = new() {
-                Colors = colors
+                Colors = colors,
+                Swatches = [.. _cp.Swatches]
             };
             Store.Save(Store.PaletteFile, p, PaletteContext.Default.Palette);
         }
@@ -2002,7 +2002,7 @@ namespace GameProject {
                 }
             }
 
-            _cp.Colors = colors;
+            _cp.Load(colors, (p.Swatches ?? []).Take(MaxSwatches).Select(c => new Color(c.R, c.G, c.B)));
         }
 
 
