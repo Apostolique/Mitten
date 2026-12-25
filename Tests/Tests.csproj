@@ -12,11 +12,12 @@
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.6.1" />
+    <PackageReference Include="Apos.Tweens" Version="0.3.0" />
   </ItemGroup>
 
   <!-- Only the files that run without a window. -->
   <ItemGroup>
-    <Compile Include="../Game/Drawing.cs;../Game/DrawingData.cs;../Game/EditOp.cs;../Game/Frame.cs;../Game/Line.cs;../Game/MathD.cs;../Game/Store.cs;../Game/TWColor.cs;../Game/Spatial/AABBTreeD.cs">
+    <Compile Include="../Game/Drawing.cs;../Game/DrawingData.cs;../Game/EditOp.cs;../Game/Frame.cs;../Game/HueRing.cs;../Game/Line.cs;../Game/MathD.cs;../Game/OkColor.cs;../Game/Store.cs;../Game/ThrowTween.cs;../Game/TWColor.cs;../Game/Spatial/AABBTreeD.cs">
       <Link>Game/%(Filename)%(Extension)</Link>
     </Compile>
   </ItemGroup>

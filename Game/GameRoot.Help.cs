@@ -201,6 +201,8 @@ namespace GameProject {
                 new("Ctrl + Shift + 1-9", "save the brush size"),
                 new("Alt", "pick a color"),
                 new("Ctrl + Alt", "pick the background"),
+                new("C", "color panel"),
+                new("Hold I", "color under the cursor"),
                 new("E", "eraser"),
                 new("R", "link pen and eraser sizes"),
                 new("T", "temporary strokes"),

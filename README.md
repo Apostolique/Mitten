@@ -22,8 +22,21 @@ Press H in the app to show or hide the list of controls. An empty canvas shows t
 * Save the current tool's size with Control + Shift + 1, all the way to Control + Shift + 9. Load a saved size by pressing Shift + 1, ... Shift + 9.
 * Alt + Hover to select a different color.
 * Control + Alt + Hover to select a different background color.
+* C to show or hide the color panel. It stays open while you draw.
+* Hold I to pick the color under the cursor.
 * E to toggle the eraser.
 * T to toggle the temporary mode. Strokes aren't saved and erase themselves from their starting point shortly after pen-down, retracing the stroke at the speed it was drawn — the oldest ink disappears first. Useful for pointing at things during a presentation. The delay and decay speed can be tuned in Settings.json (`tempDelaySeconds`, `tempDecaySpeed`).
+
+### Color panel
+
+* The circle and the square at the top are the ink and the background. Click one to edit it.
+* The ring picks the hue. The triangle goes between black, white and the pure color.
+* The strips shift the hue, the saturation and the lightness. The color you started from stays in the middle until you pick a new one some other way. Right click a strip to put it back in the middle.
+* The eyedropper takes the color of the next spot you press on the canvas.
+* Drag an empty part of the panel to move it to another corner. You can also throw it there.
+
+The hues come from Okhsv, so a color keeps its hue when you make it darker or lighter.
+They're spaced around the ring by how different they look.
 
 ### Touch
 
@@ -46,9 +59,9 @@ Every button does one thing on a tap, and holding one does its second thing wher
   store the current view instead, either hold the slot, or tap save first, which lights up the
   slots that can take it, and then tap the slot you want. Slot 0 is the one that fills itself
   on every jump, so it takes you back where you came from.
-* **Color** opens the palette. Drag around it and the color under your finger is previewed
-  away from it, then lift to pick. Holding the button picks the background instead, which is
-  the square swatch behind the round one on it. The palette turns its families down the
+* **Color** opens the color panel. Holding the button opens the whole palette instead. Drag
+  around it and the color under your finger is previewed away from it, then lift to pick. It
+  sets the ink or the background, whichever is selected in the panel. The palette turns its families down the
   screen's long side, so on a phone held upright they are rows rather than 17 px ribbons.
 
 The size and camera panels open above the bar, and tapping the same button again closes them.

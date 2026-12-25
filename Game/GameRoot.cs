@@ -190,7 +190,6 @@ namespace GameProject {
             if (_togglePaths.Pressed()) _usePaths = !_usePaths;
             if (_toggleMouse.Pressed()) {
                 _settings.ShowMouse = !_settings.ShowMouse;
-                IsMouseVisible = _settings.ShowMouse;
             }
             if (_resetFPS.Pressed()) _fps.DroppedFrames = 0;
             _fps.Update(gameTime);
@@ -206,6 +205,7 @@ namespace GameProject {
 
             UpdateTouchUi();
             UpdateHelp();
+            UpdatePanel();
 
             // Unplugging a tablet mid stroke means its lift never arrives.
             if (_isTabletDrawing && !_tabletIsValid) FinishStroke();
@@ -222,8 +222,9 @@ namespace GameProject {
                 UpdateTouchPicker();
             } else {
                 UpdateCamera();
+                UpdateDropper();
 
-                if (_showHelp || _helpContact) {
+                if (_showHelp || _helpContact || _panelHeld || _dropperHeld) {
                     FinishStroke();
                 } else if (_tool == Tool.Select) {
                     if (_touchOwned < 0) {
@@ -260,6 +261,9 @@ namespace GameProject {
             if (!_isMouseDrawing && !_isTabletDrawing && _selGesture == SelGesture.None) {
                 if (_toggleHelp.Pressed()) {
                     _showHelp = !_showHelp;
+                }
+                if (_toggleColorPanel.Pressed()) {
+                    ToggleColorPanel();
                 }
                 if (_toggleEraser.Pressed()) {
                     SetTool(Tool.Erase);
@@ -472,7 +476,8 @@ namespace GameProject {
             // The Select tool has no brush: the OS cursor is the pointer. Touch has no hover
             // either, and the pointer stays wherever the last contact lifted, so the brush only
             // follows a mouse or a finger that is actually drawing.
-            if (_tool != Tool.Select &&
+            if (_tool != Tool.Select && !_panelHeld && !_dropperHeld && !DropperHover &&
+                (!_panelHover || _isMouseDrawing || _isTabletDrawing) &&
                 (Pointer.Source == PointerSource.Mouse || _isMouseDrawing || _isTabletDrawing)) {
                 if (_thicknessHeld) {
                     var thicknessView = _camera.WorldToView(_camera.ScreenToWorld(_thicknessStart));
@@ -520,10 +525,16 @@ namespace GameProject {
                 // Absolute zoom relative to the original top frame, as a power of ten.
                 double absLog10 = (_anchor.Level * Frame.LnK - camExp) / Math.Log(10.0);
                 Vector2 pad = TouchUiPad(view);
+                Vector2 readout = new(16 + pad.X, view.Y - 28 - pad.Y);
+                PanelLayout panel = LayoutPanel(view);
+                if (PanelOpen && panel.Contains(readout)) readout.X = panel.At.X + panel.Size.X * panel.Scale + 8f;
                 _sb.Begin(UiMatrix);
-                _sb.DrawString(_font, $"x10^{absLog10:0.0}", new Vector2(16 + pad.X, view.Y - 28 - pad.Y), 20f, TWColor.White.SetAlpha(_zoomSidebar.Value));
+                _sb.DrawString(_font, $"x10^{absLog10:0.0}", readout, 20f, TWColor.White.SetAlpha(_zoomSidebar.Value));
                 _sb.End();
             }
+
+            DrawPanel(view);
+            DrawDropper();
 
             if (_pickColor.Held()) {
                 _cp.Draw(_font, _pickBackground.Held(), _bgColor, Vector2.Zero, view, Pointer.Position);
@@ -746,11 +757,11 @@ namespace GameProject {
             } else {
                 _mouseWorld = _camera.ScreenToWorld(PointerScreen);
 
-                if (_dragCamera.Pressed()) {
+                if (_dragCamera.Pressed() && !_panelResetHeld) {
                     _dragAnchor = _mouseWorld;
                     _rePinDrag = false;
                 }
-                if (_dragCamera.Held()) {
+                if (_dragCamera.Held() && !_panelResetHeld) {
                     if (_rePinDrag) {
                         _dragAnchor = _mouseWorld;
                         _rePinDrag = false;
@@ -1631,7 +1642,7 @@ namespace GameProject {
         private void UpdateFlight() {
             if (_flightCam == null) return;
             // Any manual camera gesture takes over and ends the flight where it is.
-            if (_hyperZoom.Held() || _hyperZoom.Released() || _dragZoom.Held() || _dragCamera.Held()
+            if (_hyperZoom.Held() || _hyperZoom.Released() || _dragZoom.Held() || (_dragCamera.Held() && !_panelResetHeld)
                 || (MouseCondition.Scrolled() && !_thickness.Held())) {
                 _flightCam = null;
                 return;
@@ -1765,15 +1776,16 @@ namespace GameProject {
         /// apart.</summary>
         private record SaveState(
             long Drawing, long Slots, Frame Anchor, Vector2D XY, double Scale, float Rotation,
-            Color Background, bool RadiiLinked, float DrawRadius, float EraseRadius);
+            Color Ink, Color Background, bool RadiiLinked, float DrawRadius, float EraseRadius);
 
         private SaveState CurrentSaveState() => new(
             _drawing.Revision, _slotRevision, _anchor, _camera.XY, _camera.Scale, _camera.Rotation,
-            _bgColor, _radiiLinked, _drawRadius, _eraseRadius);
+            _color, _bgColor, _radiiLinked, _drawRadius, _eraseRadius);
 
         private DrawingData ToDrawingData() {
             DrawingData dd = new() {
                 BackgroundColor = new DrawingData.Color { R = _bgColor.R, G = _bgColor.G, B = _bgColor.B },
+                DrawColor = new DrawingData.Color { R = _color.R, G = _color.G, B = _color.B },
                 Camera = ToJsonCam(_anchor, _camera.XY, ScaleToExp(_camera.Scale), _camera.Rotation),
 
                 SavedCams = _savedCams.ToDictionary(
@@ -1849,6 +1861,7 @@ namespace GameProject {
                 || now < _rotation.StartTime + _rotation.Duration
                 || !_zoomSidebar.IsDone
                 || _hintFade is { IsDone: false }
+                || _panelThrow is { IsDone: false }
                 || InputHelper.IsActive != InputHelper.OldIsActive
                 || InputHelper.NewMouse != InputHelper.OldMouse
                 || InputHelper.NewKeyboard != InputHelper.OldKeyboard
@@ -1888,6 +1901,7 @@ namespace GameProject {
         private void LoadDrawing() {
             DrawingData dd = Store.Ensure(Store.DrawingFile, DrawingDataContext.Default.DrawingData);
             _bgColor = new Color(dd.BackgroundColor.R, dd.BackgroundColor.G, dd.BackgroundColor.B);
+            if (dd.DrawColor is DrawingData.Color ink) _color = new Color(ink.R, ink.G, ink.B);
             _radiiLinked = dd.RadiiLinked;
             _drawRadius = dd.DrawRadius;
             _eraseRadius = dd.EraseRadius;
@@ -2080,7 +2094,7 @@ namespace GameProject {
         // Null until the drawing is loaded.
         SaveState? _savedState;
         // Compares unequal to any real state.
-        static readonly SaveState _saveFailed = new(-1, -1, null!, default, 0.0, 0f, default, false, 0f, 0f);
+        static readonly SaveState _saveFailed = new(-1, -1, null!, default, 0.0, 0f, default, default, false, 0f, 0f);
         Task? _saving;
         double _lastSaveMs = 0.0;
         // Goes up when a camera or brush size slot is written.

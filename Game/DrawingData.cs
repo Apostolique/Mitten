@@ -11,6 +11,8 @@ namespace GameProject {
         public Cam Camera { get; set; } = new Cam();
         public int NextId { get; set; } = 0;
         public Color BackgroundColor { get; set; } = new Color { R = 0, G = 0, B = 0 };
+        // Absent on older files.
+        public Color? DrawColor { get; set; } = null;
         public List<JsonLine> Lines { get; set; } = new List<JsonLine>();
         public List<JsonNode> Nodes { get; set; } = new List<JsonNode>();
         public List<Group> UndoGroups { get; set; } = new List<Group>();

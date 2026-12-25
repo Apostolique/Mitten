@@ -18,7 +18,7 @@ namespace GameProject {
     /// </summary>
     /// <remarks>
     /// Every button does one thing on a tap. Holding one does its second thing, where it has
-    /// one: the color button holds for the background, and a camera slot holds to store the
+    /// one: the color button holds for the whole palette, and a camera slot holds to store the
     /// view rather than travel to it.
     /// </remarks>
     public partial class GameRoot {
@@ -26,7 +26,7 @@ namespace GameProject {
         /// <summary>The strip that opens one row out from the buttons.</summary>
         enum TouchTray { None, Size, Camera }
         enum TouchPick { None, Color, Background }
-        enum TouchGrab { None, Button, Slider, Slot }
+        enum TouchGrab { None, Button, Slider, Slot, Panel }
 
         static readonly TouchButton[] TouchButtons = [
             TouchButton.Undo, TouchButton.Redo, TouchButton.Erase,
@@ -258,6 +258,10 @@ namespace GameProject {
                 // Everything else the panels cover is swallowed too, since a stroke drawn
                 // under one is ink the player can't see.
                 Claim(t.Id, TouchGrab.None, t.Position);
+                return;
+            }
+            if (!_showHelp && _touchPick == TouchPick.None && PressPanel(t.Position)) {
+                Claim(t.Id, TouchGrab.Panel, t.Position);
             }
 
             void Claim(int id, TouchGrab grab, Vector2 at) {
@@ -277,6 +281,10 @@ namespace GameProject {
             _touchLastAt = p;
             if (_touchGrab == TouchGrab.Slider) {
                 SetRadiusFromSlider(view, bar, p);
+                return;
+            }
+            if (_touchGrab == TouchGrab.Panel) {
+                HoldPanel(p);
                 return;
             }
             if (_touchGrab == TouchGrab.None) return;
@@ -319,13 +327,17 @@ namespace GameProject {
                 SaveCam(SlotKeys[_touchIndex]);
             } else if (TouchButtons[_touchIndex] == TouchButton.Color) {
                 _touchFired = true;
-                OpenTouchPicker(TouchPick.Background);
+                OpenTouchPicker(_panelBackground ? TouchPick.Background : TouchPick.Color);
             }
         }
 
         /// <summary>Lifting off the cell the contact landed on is what presses it. Sliding away
         /// first cancels, which is the way out of a button you didn't mean to touch.</summary>
         private void ReleaseTouchUi(Vector2 view, Strip bar) {
+            if (_touchGrab == TouchGrab.Panel) {
+                ReleasePanel();
+                return;
+            }
             if (_touchDragging || _touchFired) return;
             if (_touchGrab == TouchGrab.Button) {
                 if (HitStrip(bar, _touchLastAt, TouchButtons.Length) == _touchIndex) {
@@ -357,7 +369,11 @@ namespace GameProject {
                     ToggleTray(TouchTray.Camera);
                     break;
                 case TouchButton.Color:
-                    OpenTouchPicker(TouchPick.Color);
+                    if (_touchPick != TouchPick.None) {
+                        CloseTouchPanels();
+                    } else {
+                        ToggleColorPanel();
+                    }
                     break;
             }
         }
@@ -581,7 +597,7 @@ namespace GameProject {
                 TouchButton.Erase => _tool == Tool.Erase ? FaceOn : FaceIdle,
                 TouchButton.Size => _touchTray == TouchTray.Size ? FaceOn : FaceIdle,
                 TouchButton.Camera => _touchTray == TouchTray.Camera ? FaceOn : FaceIdle,
-                TouchButton.Color => _touchPick != TouchPick.None ? FaceOn : FaceIdle,
+                TouchButton.Color => _touchPick != TouchPick.None || _settings.ShowColorPanel ? FaceOn : FaceIdle,
                 _ => FaceIdle
             };
         }
@@ -621,7 +637,7 @@ namespace GameProject {
         }
 
         /// <summary>The ink over the paper, the pair of swatches a paint program puts in its
-        /// corner. The one behind is the background, which is what a hold picks.</summary>
+        /// corner. The one behind is the background.</summary>
         private void DrawColorIcon(Vector2 c, float r) {
             float h = r * 0.38f;
             Vector2 paper = c + new Vector2(r * 0.26f, r * 0.26f);

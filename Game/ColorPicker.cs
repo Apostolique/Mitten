@@ -20,12 +20,7 @@ namespace GameProject {
         public void Draw(ShapeFont font, bool isBackground, Color bgColor, Vector2 xy, Vector2 size, Vector2 p) {
             _sb.Begin(GameRoot.UiMatrix);
             _sb.FillRectangle(xy, size, isBackground ? bgColor : TWColor.Black);
-            for (int i = 0; i < Colors.Length; i++) {
-                for (int j = 0; j < Colors[i].Length; j++) {
-                    (Vector2 cell, Vector2 cellSize) = Swatch(xy, size, i, j);
-                    _sb.FillRectangle(cell, cellSize, Colors[i][j]);
-                }
-            }
+            DrawGrid(_sb, xy, size, null);
             (int family, int shade) = PointToColor(xy, size, p);
             (Vector2 at, Vector2 atSize) = Cell(xy, size, family, shade);
             _sb.BorderRectangle(at, atSize, TWColor.Black, 6f);
@@ -43,6 +38,21 @@ namespace GameProject {
                 }
             }
             _sb.End();
+        }
+
+        /// <summary>Only the swatches, with an outline on the ones that match
+        /// <paramref name="current"/>.</summary>
+        public void DrawGrid(ShapeBatch sb, Vector2 xy, Vector2 size, Color? current) {
+            for (int i = 0; i < Colors.Length; i++) {
+                for (int j = 0; j < Colors[i].Length; j++) {
+                    (Vector2 cell, Vector2 cellSize) = Swatch(xy, size, i, j);
+                    sb.FillRectangle(cell, cellSize, Colors[i][j]);
+                    if (Colors[i][j] == current) {
+                        sb.BorderRectangle(cell, cellSize, TWColor.Black, 3f);
+                        sb.BorderRectangle(cell, cellSize, TWColor.White, 1.5f);
+                    }
+                }
+            }
         }
 
         /// <summary>

@@ -12,6 +12,10 @@ namespace GameProject {
         public bool IsFullscreen { get; set; } = false;
         public bool IsBorderless { get; set; } = false;
         public bool ShowMouse { get; set; } = true;
+        public bool ShowColorPanel { get; set; } = false;
+        public bool ColorPanelLeft { get; set; } = false;
+        // Null until the panel is moved, which leaves it on top or next to the touch buttons.
+        public bool? ColorPanelBottom { get; set; } = null;
         // Where pen pressure comes from: Auto, Wintab, or WindowsInk. Picking one
         // is for a Windows driver that says it supports Wintab but doesn't.
         public TabletApi TabletApi { get; set; } = TabletApi.Auto;
