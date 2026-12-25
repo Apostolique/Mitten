@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+- Nothing yet!
+
+## [3.8.0] - 2026-12-25
+
 ### Added
 
 - An empty canvas shows the basic controls until the first stroke.
@@ -496,7 +500,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - Undo and redo (disabled while drawing).
 - Saving drawings to disk.
 
-[Unreleased]: https://github.com/Apostolique/Mitten/compare/v3.7.0...HEAD
+[Unreleased]: https://github.com/Apostolique/Mitten/compare/v3.8.0...HEAD
+[3.8.0]: https://github.com/Apostolique/Mitten/compare/v3.7.0...v3.8.0
 [3.7.0]: https://github.com/Apostolique/Mitten/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/Apostolique/Mitten/compare/v3.5.4...v3.6.0
 [3.5.4]: https://github.com/Apostolique/Mitten/compare/v3.5.3...v3.5.4
