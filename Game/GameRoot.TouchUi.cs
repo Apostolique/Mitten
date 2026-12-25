@@ -303,7 +303,8 @@ namespace GameProject {
             if (_touchDragging || HitStrip(s, p, count) != _touchIndex) return;
 
             if (_touchFired) {
-                // Undo and redo, which are the only ones that repeat.
+                // Undo and redo are the only ones that repeat.
+                if (slot || TouchButtons[_touchIndex] is not (TouchButton.Undo or TouchButton.Redo)) return;
                 if (TweenHelper.TotalMS < _touchRepeatAt) return;
                 _touchRepeatAt = TweenHelper.TotalMS + RepeatRateMs;
                 ActivateTouchButton(TouchButtons[_touchIndex]);

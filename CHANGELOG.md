@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 - On phones, the browser version shows the button bar from the start.
 
+### Fixed
+
+- Holding a camera slot on a touch screen no longer crashes or triggers other buttons.
+
 ## [3.7.0] - 2026-12-24
 
 ### Added
